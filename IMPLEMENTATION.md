@@ -75,7 +75,7 @@ original binding. The existing service transaction remains authoritative.
 | Recovery configured, eligible administrator | Replace the wrapper and remove affected recovery configuration atomically. Preserve the existing recovery removal notice through `auth-outcome.service.ts`. |
 | Original binding changed or transaction failed | Stop access. Never retry the commit against a different record. |
 
-The host derives channel identity and supplies credential, access, session and policy plugins. The standalone [protocol](PROTOCOL.md) implements one-use callback state and an explicit PIN step. It starts the bridge after final authorization. The production mappings above also need paired devices, optional prompts, CAPTCHA, early worker bootstrap, host error callbacks and token issuance. Existing services retain those responsibilities until integration testing is complete.
+The host derives channel identity and supplies credential, access, session and policy plugins. The standalone [protocol](PROTOCOL.md) implements one-use callback state and host-selected prompts. Both hosts can approve normal access without a PIN when their policy allows it. The library also supports the managed CAPTCHA image pair. It starts the bridge after final authorization. The production mappings above also need paired devices, early worker bootstrap, host error callbacks and token issuance. Existing services retain those responsibilities until integration testing is complete.
 
 ## Device integration
 

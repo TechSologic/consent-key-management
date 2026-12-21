@@ -51,6 +51,23 @@ On the server, route enrollment to `startRegistration(channelId)` and sign-in to
 
 The package verifies responses using [SimpleWebAuthn](https://simplewebauthn.dev/docs/packages/server). CredentialRepository supplies find, advance, insert and revoke. Store COSE bytes losslessly, enforce the transactional conditions in the interface and propagate revocation to live channels. The standalone scope is standard discoverable WebAuthn credentials with user verification. Product-specific paired native proofs, account creation, invitation authorization and recovery remain host integration work.
 
+## Server-selected prompts
+
+The application still calls `client.open()`. The server calls `AccessRecord.authorize(null)` after checking the credential binding and metadata. On each reply it calls `authorize(answer)` with the kind and pad ID from server state and coordinates from the client.
+
+| Host decision | Library action |
+| --- | --- |
+| `denied` or missing decision | Stop before releasing a wrapped key. |
+| `pin` with id and image | Ask the client to display the PIN pad. |
+| `captcha` with id, image and codeImage | Display the keypad and the code image. |
+| `approved` | Release the wrapped key for local installation. Final authorization still applies. |
+
+The trusted host owns pad mappings, attempt limits and all required checks. Only return `approved` when account policy is satisfied, including on accounts with no PIN. Do not treat a missing configuration or an unavailable store as approval.
+
+### Migrating from alpha.1
+
+Replace the server adapter’s `issuePad` and `checkPad` with `authorize`. Existing PIN callbacks and stored credential formats are unchanged. Deploy matching clients before enabling other prompt sequences. Finish or expire outstanding attempts before switching the session store to the new pending-step shape. The service must retain the pad kind with the ID.
+
 ## Future CLI client
 
 The planned Python client for agent-mcp will share the protocol contract.

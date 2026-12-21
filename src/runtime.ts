@@ -102,13 +102,17 @@ class Client implements ConsentClient {
         check();
       }
       const identity = await openMetadata(access, credential.wrapper, legacy);
-      const pad = expect(await reply({ type: 'identity', account: opened.account, ...identity }), 'pin');
-      check();
-      const points = await prompts.keypad('pin', { image: pad.image }, signal);
-      check();
-      if (!points) throw new Stop('cancelled');
-      const clicks = points.map(({ x, y }) => ({ x, y }));
-      const install = expect(await reply({ type: 'clicks', clicks }), 'install');
+      let next = await reply({ type: 'identity', account: opened.account, ...identity });
+      while (next.type === 'pin' || next.type === 'captcha') {
+        check();
+        const prompt = next.type === 'pin' ? { image: next.image }
+          : { image: next.image, codeImage: next.codeImage };
+        const points = await prompts.keypad(next.type, prompt, signal);
+        check();
+        if (!points) throw new Stop('cancelled');
+        next = await reply({ type: 'clicks', clicks: points.map(({ x, y }) => ({ x, y })) });
+      }
+      const install = expect(next, 'install');
       check();
       data = await openDataKey(access, install.wrappedKey);
       access.fill(0);

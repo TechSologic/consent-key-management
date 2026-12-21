@@ -16,9 +16,12 @@ export async function fixture({ legacy = false, sessionMs = 60000, enroll = true
     account: 'synthetic', credentialId: '', revision: '1',
     wrapper: legacy ? samples.oldMetadata : samples.metadata, supportsMigration: true,
     async checkMetadata(value) { return value === 'synthetic server metadata'; },
-    async issuePad() { return { id: 'demo-pad', image: 'demo-image' }; },
-    async checkPad(id, points) {
-      return id === 'demo-pad' && points.length === 1 && points[0].x === 5 && points[0].y === 7;
+    async authorize(answer) {
+      if (answer === null) return { type: 'pin', id: 'demo-pad', image: 'demo-image' };
+      const { kind, id, clicks } = answer;
+      const accepted = kind === 'pin' && id === 'demo-pad' && clicks.length === 1
+        && clicks[0].x === 5 && clicks[0].y === 7;
+      return { type: accepted ? 'approved' : 'denied' };
     },
     async releaseWrappedKey() { events.push('release'); return samples.clientData; },
   };

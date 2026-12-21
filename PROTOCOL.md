@@ -30,6 +30,7 @@ The host calls `start` on a fresh channel. Each intermediate response supplies a
 | device | challenge, rpId | proof | proof object |
 | credential | credential, wrapper, migration (boolean) | identity | account, metadata, optional replacement |
 | pin | image | clicks | clicks array |
+| captcha | image, codeImage | clicks | clicks array |
 | install | wrappedKey | installed | none |
 | granted | lifetimeMs (integer), recoveryRemoved (boolean) | — | terminal |
 | denied or expired | none | — | terminal |
@@ -45,7 +46,7 @@ Terminal frames use step `end`. For example, a successful installation acknowled
 
 1. Match the configured relying party before prompting. The proof contains only `id`, `clientDataJSON`, `authenticatorData` and `signature` as provider-encoded strings. A WebAuthn adapter uses Base64URL for binary fields. Challenge bytes are supplied as unpadded Base64URL. Require user verification. The library checks the enabled credential, signed assertion, challenge, relying party, allowed origin and required user verification. Persist the returned signature counter against the original active record before releasing the credential envelope. A storage conflict stops the attempt. Hosts apply additional account policy. The local user handle stays on the client.
 2. Open the credential locally. Match its account with the verified service binding. Open the metadata wrapper locally and return the resulting metadata for service validation. An unprefixed wrapper requires advertised migration support, explicit approval and a persistent, service-scoped consistency guard before opening. Include a fresh M2 replacement only in that case. Never send unwrapped device, access, channel or data keys.
-3. This implementation requires a PIN pad. Return 1 to 128 ordered objects with finite numeric x and y. The service owns the pad mapping. Cancellation closes the channel without submitting input. Additional production prompt variants require integration work.
+3. After identity validation, the host decides whether to deny, approve or request a PIN or CAPTCHA. On approval, proceed to install. For a prompt, display the keypad image and, for CAPTCHA, the code image. Return 1 to 128 ordered objects with finite numeric x and y. The server binds the pad ID and kind to the one-use step. It evaluates each answer against current policy and may issue another prompt under the original deadline. A CAPTCHA answer does not establish a PIN. Cancellation closes the channel without submitting the current answer.
 4. Import the wrapped data key locally before acknowledging installation. Acknowledgement confers no application authority. The host must check current account, credential, revision and authorization before granting. A pending update must conditionally commit against that exact binding. A deferred update preserves the old wrapper and recovery configuration. A conflict denies access. Report committed recovery removal even if local startup subsequently fails.
 5. A grant specifies a positive lifetime in milliseconds up to 2147483647, default 300000. Start the local lifetime on receipt. Publish a session only after any required bridge is ready. Local close, expiry and host revocation disable retained key managers and suppress late results. Hosts enforce their own absolute authorization deadlines independently.
 

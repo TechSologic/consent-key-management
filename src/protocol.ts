@@ -17,6 +17,7 @@ export type Response =
   | { type: 'device'; challenge: string; rpId: string }
   | { type: 'credential'; credential: string; wrapper: string; migration: boolean }
   | { type: 'pin'; image: string }
+  | { type: 'captcha'; image: string; codeImage: string }
   | { type: 'install'; wrappedKey: string }
   | { type: 'granted'; lifetimeMs: number; recoveryRemoved: boolean }
   | { type: 'denied' | 'expired' };
@@ -96,6 +97,7 @@ export function readResponse(bytes: Uint8Array): { step: string; message: Respon
     case 'device': return { step, message: { type, challenge: field(v.challenge), rpId: field(v.rpId) } };
     case 'credential': return { step, message: { type, credential: field(v.credential),
       wrapper: field(v.wrapper), migration: flag(v.migration) } };
+    case 'captcha': return { step, message: { type, image: field(v.image), codeImage: field(v.codeImage) } };
     case 'pin': return { step, message: { type, image: field(v.image) } };
     case 'install': return { step, message: { type, wrappedKey: field(v.wrappedKey) } };
     case 'granted': {

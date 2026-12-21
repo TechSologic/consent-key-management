@@ -313,3 +313,73 @@ test('a registered device still needs fresh account authorization before receivi
   assert.equal(proofs.length, 2);
   assert.notEqual(proofs[0].proof.clientDataJSON, proofs[1].proof.clientDataJSON);
 });
+
+test('explicit approval without a PIN still requires WebAuthn and final policy', async () => {
+  const f = await fixture();
+  f.record.authorize = async answer => answer === null ? { type: 'approved' } : { type: 'denied' };
+  f.plugins.prompts.keypad = async () => assert.fail('unexpected prompt');
+  const result = await f.client.open();
+  assert.ok(result.ok);
+  result.session.close();
+  assert.deepEqual(f.requests.map(r => r.type), ['proof', 'identity', 'installed']);
+  assert.deepEqual(f.events, ['release', 'finalize', 'close']);
+  f.policy.finalize = async () => ({ allowed: false });
+  assert.deepEqual(await f.client.open(), fail('denied'));
+});
+
+test('server selects CAPTCHA then PIN and preserves the staged key update', async () => {
+  const f = await fixture({ legacy: true });
+  f.plugins.migration = migration;
+  const seen = [];
+  const answers = [];
+  const pinPolicy = f.record.authorize;
+  f.record.authorize = async answer => {
+    answers.push(answer);
+    if (!answer) return { type: 'captcha', id: 'image-1', image: 'pad', codeImage: 'code' };
+    if (answer.kind === 'captcha') return pinPolicy(null);
+    return pinPolicy(answer);
+  };
+  f.plugins.prompts.keypad = async (kind, prompt) => {
+    seen.push({ kind, prompt });
+    return kind === 'captcha' ? [{ x: 1, y: 2 }] : [{ x: 5, y: 7 }];
+  };
+  const result = await f.client.open();
+  assert.ok(result.ok);
+  result.session.close();
+  assert.deepEqual(seen, [
+    { kind: 'captcha', prompt: { image: 'pad', codeImage: 'code' } },
+    { kind: 'pin', prompt: { image: 'demo-image' } },
+  ]);
+  assert.deepEqual(answers, [null,
+    { kind: 'captcha', id: 'image-1', clicks: [{ x: 1, y: 2 }] },
+    { kind: 'pin', id: 'demo-pad', clicks: [{ x: 5, y: 7 }] },
+  ]);
+  const clicks = f.requests.filter(r => r.type === 'clicks');
+  assert.equal(clicks.length, 2);
+  assert.notEqual(clicks[0].step, clicks[1].step);
+  for (const message of clicks) assert.deepEqual(Object.keys(message).sort(), ['clicks', 'step', 'type', 'v']);
+  assert.deepEqual(f.events, ['release', 'finalize', 'commit', 'close']);
+});
+
+test('cancelling the second prompt sends no further answer or key update', async () => {
+  const f = await fixture({ legacy: true });
+  f.plugins.migration = migration;
+  f.record.authorize = async answer => answer
+    ? { type: 'captcha', id: 'second', image: 'pad', codeImage: 'code' }
+    : { type: 'pin', id: 'first', image: 'pad' };
+  f.plugins.prompts.keypad = async kind => kind === 'pin' ? [{ x: 5, y: 7 }] : null;
+  assert.deepEqual(await f.client.open(), fail('cancelled'));
+  assert.deepEqual(f.requests.map(r => r.type), ['proof', 'identity', 'clicks']);
+  assert.deepEqual(f.events, ['close']);
+  assert.equal(f.record.wrapper, samples.oldMetadata);
+  assert.equal(f.pending.size, 0);
+});
+
+test('denial or missing policy decision never implies no PIN approval', async () => {
+  const f = await fixture();
+  for (const decision of [{ type: 'denied' }, null, undefined, { type: 'unknown' }]) {
+    f.record.authorize = async () => decision;
+    assert.deepEqual(await f.client.open(), fail('denied'));
+  }
+  assert.deepEqual(f.events, Array(4).fill('close'));
+});

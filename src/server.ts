@@ -23,14 +23,26 @@ export interface Binding {
   readonly credentialId: string;
   readonly revision: string;
 }
+export type AuthorizationDecision =
+  | { readonly type: 'approved' }
+  | { readonly type: 'denied' }
+  | { readonly type: 'pin'; readonly id: string; readonly image: string }
+  | { readonly type: 'captcha'; readonly id: string; readonly image: string; readonly codeImage: string };
+
+export interface PadAnswer {
+  /** The server restores the kind and ID from its one-use session store. */
+  readonly kind: 'pin' | 'captcha';
+  readonly id: string;
+  readonly clicks: readonly Click[];
+}
+
 export interface AccessRecord extends Binding {
   readonly wrapper: string;
   readonly supportsMigration: boolean;
   /** Existing service validates the control key and applicable account policy. */
   checkMetadata(metadata: string): Promise<boolean>;
-  /** The host retains the pad mapping. No raw PIN crosses this interface. */
-  issuePad(): Promise<{ id: string; image: string } | null>;
-  checkPad(id: string, clicks: readonly Click[]): Promise<boolean>;
+  /** Called first with null, then once per answered prompt. Only explicit approval permits key release. */
+  authorize(answer: PadAnswer | null): Promise<AuthorizationDecision>;
   releaseWrappedKey(): Promise<string>;
 }
 export interface AccessRepository {
@@ -55,7 +67,7 @@ type Phase =
   | { next: 'attest'; challenge: string; grant: Enrollment }
   | { next: 'proof'; challenge: string }
   | { next: 'identity'; binding: Binding }
-  | { next: 'clicks'; binding: Binding; replacement?: string; padId: string }
+  | { next: 'clicks'; binding: Binding; replacement?: string; padId: string; kind: 'pin' | 'captcha' }
   | { next: 'installed'; binding: Binding; replacement?: string };
 export type PendingStep = Phase & { readonly expiresAt: number };
 
@@ -182,6 +194,7 @@ class Server implements ConsentServer {
     }
 
     let replacement: string | undefined;
+    let answer: PadAnswer | null = null;
     if (state.next === 'identity') {
       if (message.type !== 'identity' || message.account !== binding.account) return deny();
       const legacy = !record.wrapper.includes(':');
@@ -189,17 +202,28 @@ class Server implements ConsentServer {
       if (legacy ? (!record.supportsMigration || !replacement?.startsWith('M2:'))
         : (!record.wrapper.startsWith('M2:') || replacement !== undefined)) return deny();
       if (!await record.checkMetadata(message.metadata)) return deny();
-      const pad = await record.issuePad();
-      if (!pad) return deny();
-      return this.issue(channel, expiresAt,
-        { next: 'clicks', binding, padId: field(pad.id), ...(replacement ? { replacement } : {}) },
-        { type: 'pin', image: field(pad.image) });
+    } else {
+      if (message.type !== 'clicks') return deny();
+      replacement = state.replacement;
+      answer = { kind: state.kind, id: state.padId, clicks: message.clicks };
     }
-    if (message.type !== 'clicks' || !await record.checkPad(state.padId, message.clicks)) return deny();
-    replacement = state.replacement;
+    const decision = await record.authorize(answer);
     if (Date.now() >= expiresAt) return expired();
+    const pending = { binding, ...(replacement ? { replacement } : {}) };
+    switch (decision?.type) {
+      case 'pin':
+      case 'captcha': {
+        const image = field(decision.image);
+        return this.issue(channel, expiresAt,
+          { next: 'clicks', ...pending, kind: decision.type, padId: field(decision.id) },
+          decision.type === 'pin' ? { type: 'pin', image }
+            : { type: 'captcha', image, codeImage: field(decision.codeImage) });
+      }
+      case 'approved': break;
+      default: return deny();
+    }
     const wrappedKey = await record.releaseWrappedKey();
-    return this.issue(channel, expiresAt, { next: 'installed', binding, ...(replacement ? { replacement } : {}) },
+    return this.issue(channel, expiresAt, { next: 'installed', ...pending },
       { type: 'install', wrappedKey: field(wrappedKey) });
   }
 }
