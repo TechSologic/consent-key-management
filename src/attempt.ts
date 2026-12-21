@@ -61,10 +61,14 @@ export class Attempt {
     this.#parent.removeEventListener('abort', this.#cancel);
   }
 
-  dispose() {
+  finish() {
     this.detachCaller();
     this.#revoked?.removeEventListener('abort', this.#deny);
     clearTimeout(this.#timer);
+  }
+
+  dispose() {
+    this.finish();
     this.#cancel();
   }
 }

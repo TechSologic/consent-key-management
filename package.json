@@ -1,6 +1,6 @@
 {
   "name": "@techsologic/consent-key-management",
-  "version": "0.2.0-alpha.4",
+  "version": "0.2.0-alpha.5",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
@@ -20,6 +20,10 @@
     "./device": {
       "types": "./dist/device-credential.d.ts",
       "default": "./dist/device-credential.js"
+    },
+    "./handoff": {
+      "types": "./dist/handoff.d.ts",
+      "default": "./dist/handoff.js"
     },
     "./grant": {
       "types": "./dist/grant.d.ts",

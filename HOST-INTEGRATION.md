@@ -1,5 +1,31 @@
 # Registered-device integration trial
 
+## Client grant handoff (0.2.0-alpha.5)
+
+Use a fresh `GrantHandoff` from `@techsologic/consent-key-management/handoff`
+for each terminal device login. Bind the callback to the selected account and
+remove the frame from the callback before `run(frame, host)`. The host supplies
+the migration outcome and owns the key importer. The library checks the frame,
+installs the key, prepares transient worker keys if a bridge exists, starts the
+worker and checks readiness before returning success.
+
+- Call `cancel()` on replacement, navigation or teardown. Discard a stale
+  result without forwarding it to the next login.
+- Capture the import operation before awaiting it. `discard()` must invalidate
+  only that operation, including any pending import. The bridge must similarly
+  scope shutdown to its own worker generation. Both callbacks must tolerate
+  overlapping cancellation and late completion.
+- The bridge receives temporary copies or nonextractable crypto handles.
+  Consume copies during startup. The library clears byte buffers on success,
+  failure and late delivery. The host releases its references to crypto handles.
+- The grant deadline covers the handoff through worker readiness. Once it
+  succeeds the existing application session owns expiry, logout and worker
+  reconnection. Leaving the login view must not close that established session.
+  The standalone consent client retains its own session expiry semantics.
+
+The v2 wire format, worker messages, PIN, recovery and account policies are
+unchanged. This client update works with the existing terminal-grant servers.
+
 ## Client device credentials (0.2.0-alpha.4)
 
 Both clients use `DeviceCredential` from `@techsologic/consent-key-management/device`.
