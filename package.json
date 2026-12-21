@@ -1,6 +1,6 @@
 {
   "name": "@techsologic/consent-key-management",
-  "version": "0.1.0-alpha.3",
+  "version": "0.1.0-alpha.4",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
@@ -21,13 +21,15 @@
   "files": [
     "dist",
     "PROTOCOL.md",
-    "RECOVERY.md"
+    "RECOVERY.md",
+    "ARCHITECTURE-REVIEW.md"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "test": "npm run build && tsc -p tsconfig.json && tsc -p tsconfig.server.json && node --test test/*.test.mjs",
     "demo": "npm run build && node demo/run.mjs",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "test:hosts": "npm run build && node --import ../unolock-federated-node-public/node_modules/tsx/dist/loader.mjs --test test/host-interop.mjs"
   },
   "devDependencies": {
     "@types/node": "26.6.5",

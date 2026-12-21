@@ -51,7 +51,17 @@ The platform supplies credential creation and assertion prompts in WebAuthn JSON
 
 On the server, route enrollment to `startRegistration(channelId)` and sign-in to `start(channelId)`. Both continue through `handle(request)`. Only a final authorized sign-in can create an application session. Route an authorized device removal to `revokeDevice(channelId, credentialId)`. The host must supply independent enrollment and revocation policy decisions. Missing policy methods deny those operations.
 
-The package verifies responses using [SimpleWebAuthn](https://simplewebauthn.dev/docs/packages/server). CredentialRepository supplies find, advance, insert and revoke. Store COSE bytes losslessly, enforce the transactional conditions in the interface and propagate revocation to live channels. The standalone scope is standard discoverable WebAuthn credentials with user verification. Product-specific paired native proofs, account creation, invitation authorization and recovery remain host integration work.
+The package verifies responses using [SimpleWebAuthn](https://simplewebauthn.dev/docs/packages/server). CredentialRepository supplies find, advance, insert and revoke. Store COSE bytes losslessly, enforce the transactional conditions in the interface and propagate revocation to live channels. Supported device paths include discoverable WebAuthn passkeys, passkeys with a companion key and standalone native v1 credentials. Account creation, invitation authorization and recovery remain host responsibilities.
+
+## Paired native devices
+
+Pairing is opt-in. Configure `pairedDeviceRpId` on the server and on the trusted native channel. Managed uses its configured relying party. A node supplies the existing native relying party derived from its service identity. Keep platform support, endpoint selection, local signing and key storage in the host. Browser-only integrations can omit the option.
+
+The device plugin receives `challenge.pairedDevice` only when both sides support pairing. Use its version and trusted RP to select the local provider. Return the provider’s v1 proof during registration and use `readLocalAssertion` for sign-in. Never put the user handle in a service request. If pairing is required by product policy, the host must explicitly require a paired record before insertion. An ordinary passkey is still supported on a pairing-capable service.
+
+Persist the optional `pairedDeviceKey` beside the primary COSE public key and retain `deviceKeyOnlyVersion` for newly enrolled native-only records. A companion assertion leaves the primary counter unchanged. The repository must still check the current binding and active status. See [protocol details](PROTOCOL.md#paired-device-extension) and the [architecture review](ARCHITECTURE-REVIEW.md).
+
+Run `npm test` for isolated tests. With the sibling managed client, managed server and federated node checkouts and their dependencies present, run `npm run test:hosts` for the adapter and verifier comparisons. Neither test suite requires a live account or a production service.
 
 ## Server-selected prompts
 

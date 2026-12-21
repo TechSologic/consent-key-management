@@ -75,7 +75,7 @@ original binding. The existing service transaction remains authoritative.
 | Recovery configured, eligible administrator | Replace the wrapper and remove affected recovery configuration atomically. Preserve the existing recovery removal notice through `auth-outcome.service.ts`. |
 | Original binding changed or transaction failed | Stop access. Never retry the commit against a different record. |
 
-The host derives channel identity and supplies credential, access, session and policy plugins. The standalone [protocol](PROTOCOL.md) implements one-use callback state and host-selected prompts. Both hosts can approve normal access without a PIN when their policy allows it. The library also supports the managed CAPTCHA image pair. It starts the bridge after final authorization. The production mappings above also need paired devices, early worker bootstrap, host error callbacks and token issuance. Existing services retain those responsibilities until integration testing is complete.
+The host derives channel identity and supplies credential, access, session and policy plugins. The standalone [protocol](PROTOCOL.md) implements one-use callback state and host-selected prompts. Both hosts can approve normal access without a PIN when their policy allows it. The library also supports the managed CAPTCHA image pair. It starts the bridge after final authorization. The production mappings above also need physical native-device testing, early worker bootstrap, host error callbacks and token issuance. Existing services retain those responsibilities until integration testing is complete.
 
 ## Device integration
 
@@ -83,7 +83,7 @@ The [recovery design review](RECOVERY.md) traces both host implementations throu
 
 The standard WebAuthn path now lives in src/webauthn.ts. The host repositories translate existing credential IDs, COSE public keys, counters and encrypted credential data to DeviceCredential. The registration writer in src/keys.ts follows AuthWebauthnFlowService.encryptCredentialsObjectAndUpdateRegistrationOptions. The plugin provisions the access key only after independent local account authorization. The library clears the disposable copy before prompting.
 
-Keep product-specific origin and paired-key policies in place until equivalent adapters are tested. The managed lib/security/pairedDeviceKey.ts and federated src/authz/webauthnProvider.ts also handle native device variants outside this standard path. Do not route those proofs through the standard verifier or change existing host origin lists to accommodate them.
+The library implements the existing v1 paired device flow in src/device.ts, src/paired.ts and src/webauthn.ts. The managed client’s design/security-packages/components/consent.contract.ts shows the adapter against both clients. The service supplies the existing trusted native RP. The platform bridge retains generation checks and key custody. Keep the iOS-specific provider and node administration in their existing hosts. See the [architecture review](ARCHITECTURE-REVIEW.md) for evidence and rollout limits.
 
 ## Adapter and session ownership
 

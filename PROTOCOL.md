@@ -15,9 +15,24 @@ The trusted client confirms the relying party and obtains a disposable 32-byte a
 
 The credential field is G2: followed by standard Base64 of a fresh 12-byte IV and AES-256-GCM ciphertext with a 16-byte tag. Use the device bytes as the key. Encode UTF-8 JSON with id equal to the account and pass equal to the standard Base64 access key. Do not include the local user ID in the callback.
 
-The attestation proof contains only id, clientDataJSON and attestationObject as Base64URL strings. Require public-key type and matching id and rawId at the provider boundary. The server verifies registration against its challenge, RP, origins and user verification requirement, checks the resulting credential ID and rechecks enrollment authority. Persist the verified COSE public key, counter, ID, account, RP and opaque credential with an atomic insert conditional on the same grant. A failed or interrupted registration may leave a local authenticator entry. Reconcile with the host before retrying.
+The standard attestation proof contains only id, clientDataJSON and attestationObject as Base64URL strings. Require public-key type and matching id and rawId at the provider boundary. The server verifies registration against its challenge, RP, origins and user verification requirement, checks the resulting credential ID and rechecks enrollment authority. Persist the verified COSE public key, counter, ID, account, RP and opaque credential with an atomic insert conditional on the same grant. A failed or interrupted registration may leave a local authenticator entry. Reconcile with the host before retrying.
 
 Revocation is a trusted service operation outside this exchange. Check the target ID, account and RP against independent authority. Atomically disable the credential and invalidate related sessions. Deliver revocation to connected clients and never reassign a credential ID.
+
+## Paired device extension
+
+Servers with pairing enabled include numeric `pairedDeviceKeyVersion: 1` on device and enroll frames. The browser RP remains in rpId. Each host supplies its own trusted native RP locally. A native channel must also opt in. Without the extension, the ordinary credential and assertion fields are unchanged.
+
+| Operation | Additional fields in the proof | Meaning |
+| --- | --- | --- |
+| Companion enrollment | pairedDeviceKey | Proof for a companion of the verified passkey |
+| Native-only enrollment | pairedDeviceKey and deviceKeyOnlyVersion equal to 1 | The attested public key must be the same native key |
+| Native assertion | pairedDeviceKeyVersion equal to 1 | Verify with the previously stored paired key |
+| Primary passkey assertion | None | Use the original primary public key and counter |
+
+The enrollment object contains numeric version 1, publicKey and signature in unpadded Base64URL. The existing P-256 uncompressed public key representation is preserved. Omit signatureFormat for P1363 or set it to `der` for DER. The v1 enrollment proof binds the credential ID, native RP and registration challenge under the original host-specific purpose string. The two enrollment modes use different purposes. The server also verifies the WebAuthn registration. Native-only enrollment requires the existing single-device, none-attestation format.
+
+The local provider returns pairing data beside the registration response. Its assertion marker lives inside the provider response alongside authenticatorData. The standalone callback encoder flattens only the fields above into the proof. The library keeps userHandle local. A native signature is verified with the dedicated v1 origin and the trusted native RP. The native origin must stay outside ordinary browser origins. Verify the current device record even when the primary sign counter has not changed. This extension does not define node administration, iOS-specific provider origin binding or hardware attestation.
 
 ## Encoding
 
@@ -44,7 +59,7 @@ Terminal frames use step `end`. For example, a successful installation acknowled
 {"v":1,"step":"end","type":"granted","lifetimeMs":300000,"recoveryRemoved":false}
 ```
 
-1. Match the configured relying party before prompting. The proof contains only `id`, `clientDataJSON`, `authenticatorData` and `signature` as provider-encoded strings. A WebAuthn adapter uses Base64URL for binary fields. Challenge bytes are supplied as unpadded Base64URL. Require user verification. The library checks the enabled credential, signed assertion, challenge, relying party, allowed origin and required user verification. Persist the returned signature counter against the original active record before releasing the credential envelope. A storage conflict stops the attempt. Hosts apply additional account policy. The local user handle stays on the client.
+1. Match the configured relying party before prompting. The standard proof contains only `id`, `clientDataJSON`, `authenticatorData` and `signature` as provider-encoded strings. A WebAuthn adapter uses Base64URL for binary fields. Challenge bytes are supplied as unpadded Base64URL. Require user verification. The library checks the enabled credential, signed assertion, challenge, relying party, allowed origin and required user verification. Persist the returned signature counter against the original active record before releasing the credential envelope. A storage conflict stops the attempt. Hosts apply additional account policy. The local user handle stays on the client.
 2. Open the credential locally. Match its account with the verified service binding. Open the metadata wrapper locally and return the resulting metadata for service validation. An unprefixed wrapper requires advertised migration support, explicit approval and a persistent, service-scoped consistency guard before opening. Include a fresh M2 replacement only in that case. Never send unwrapped device, access, channel or data keys.
 3. After identity validation, the host decides whether to deny, approve or request a PIN or CAPTCHA. On approval, proceed to install. For a prompt, display the keypad image and, for CAPTCHA, the code image. Return 1 to 128 ordered objects with finite numeric x and y. The server binds the pad ID and kind to the one-use step. It evaluates each answer against current policy and may issue another prompt under the original deadline. A CAPTCHA answer does not establish a PIN. Cancellation closes the channel without submitting the current answer.
 4. Import the wrapped data key locally before acknowledging installation. Acknowledgement confers no application authority. The host must check current account, credential, revision and authorization before granting. A pending update must conditionally commit against that exact binding. A deferred update preserves the old wrapper and recovery configuration. A conflict denies access. Report committed recovery removal even if local startup subsequently fails.

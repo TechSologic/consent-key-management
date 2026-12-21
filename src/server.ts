@@ -84,6 +84,8 @@ export interface ConsentServerOptions {
   readonly policy: AccessPolicy;
   readonly relyingPartyId: string;
   readonly allowedOrigins: readonly string[];
+  /** Explicit opt-in. Supply the trusted host-derived RP for native v1 proofs. */
+  readonly pairedDeviceRpId?: string;
   readonly attemptMs?: number;
   readonly sessionMs?: number;
 }
@@ -100,6 +102,7 @@ class Server implements ConsentServer {
   readonly #options: ConsentServerOptions;
   constructor(options: ConsentServerOptions) {
     field(options.relyingPartyId);
+    if (options.pairedDeviceRpId !== undefined) field(options.pairedDeviceRpId);
     if (!options.allowedOrigins.length) throw new Error('Origins required');
     for (const ms of [options.attemptMs, options.sessionMs]) {
       if (ms !== undefined && (!Number.isSafeInteger(ms) || ms <= 0 || ms > 2147483647))
@@ -108,13 +111,17 @@ class Server implements ConsentServer {
     this.#options = { ...options, allowedOrigins: Object.freeze(options.allowedOrigins.map(field)) };
     this.#webauthn = new WebAuthn(this.#options);
   }
+  private challengeOptions() {
+    const { relyingPartyId, pairedDeviceRpId } = this.#options;
+    return { rpId: relyingPartyId, ...(pairedDeviceRpId ? { pairedDeviceKeyVersion: 1 as const } : {}) };
+  }
   async startRegistration(channelId: string): Promise<ServerResponse> {
     const grant = await this.#options.policy.enrollment?.(field(channelId));
     if (!grant?.account || !grant.revision) return deny();
     const challenge = token();
     return this.issue(channelId, Date.now() + (this.#options.attemptMs ?? 120000),
       { next: 'attest', grant: { ...grant }, challenge },
-      { type: 'enroll', account: grant.account, challenge, rpId: this.#options.relyingPartyId });
+      { type: 'enroll', account: grant.account, challenge, ...this.challengeOptions() });
   }
   async revokeDevice(channelId: string, credentialId: string): Promise<boolean> {
     const { credentials, policy, relyingPartyId } = this.#options;
@@ -136,7 +143,7 @@ class Server implements ConsentServer {
     const challenge = token();
     const expiresAt = Date.now() + (this.#options.attemptMs ?? 120000);
     return this.issue(field(channelId), expiresAt, { next: 'proof', challenge },
-      { type: 'device', challenge, rpId: this.#options.relyingPartyId });
+      { type: 'device', challenge, ...this.challengeOptions() });
   }
   async handle(request: ServerRequest): Promise<ServerResponse> {
     const channel = field(request.channelId);

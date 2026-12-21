@@ -1,8 +1,9 @@
 import { Attempt, Stop } from './attempt.js';
 import type { ConsentRequest, RegistrationTransport, RegistrationChallenge, RegistrationPlugins } from './adapters.js';
 import type { DeviceRegistrar, RegistrationResult } from './client.js';
+import { pairingOptions } from './device.js';
 import { sealCredential } from './keys.js';
-import { encode, field, readResponse } from './protocol.js';
+import { attestationOf, encode, field, readResponse } from './protocol.js';
 
 class Registrar implements DeviceRegistrar {
   #busy = false;
@@ -35,21 +36,22 @@ class Registrar implements DeviceRegistrar {
       finally { access.fill(0); }
       check();
       const label = field(this.#plugins.label);
-      const options = {
+      const options: RegistrationChallenge['options'] = {
         rp: { id: message.rpId, name: label },
         user: { id: sealed.handle, name: label, displayName: label },
         challenge: message.challenge, attestation: 'none',
         authenticatorSelection: { residentKey: 'required', requireResidentKey: true, userVerification: 'required' },
         pubKeyCredParams: [-7, -8, -257].map(alg => ({ type: 'public-key', alg })),
       };
-      const result = await attempt.wait(this.#plugins.authenticator.register(
-        { options } as unknown as RegistrationChallenge, signal));
+      const pairing = pairingOptions(channel, message);
+      const challenge = Object.freeze({ options, ...pairing }) as RegistrationChallenge;
+      const result = await attempt.wait(this.#plugins.authenticator.register(challenge, signal));
       check();
       if (!result) return { ok: false, reason: 'cancelled' };
-      const { id, rawId, response, type } = result;
+      const { id, rawId, type } = result;
       if (type !== 'public-key' || id !== rawId) return { ok: false, reason: 'denied' };
-      const proof = { id: field(id), clientDataJSON: field(response.clientDataJSON),
-        attestationObject: field(response.attestationObject) };
+      const proof = attestationOf(result, result.response);
+      if (proof.pairedDeviceKey && !pairing.pairedDevice) return { ok: false, reason: 'denied' };
       const bytes = encode(step, { type: 'attest', proof, credential: sealed.credential });
       const answer = readResponse(await channel.exchange({ bytes } as ConsentRequest, signal)).message;
       if (answer.type === 'registered') return { ok: true };

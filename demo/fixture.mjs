@@ -5,7 +5,7 @@ import { createConsentServer } from '@techsologic/consent-key-management/server'
 import samples from '../test/fixtures/synthetic-formats.json' with { type: 'json' };
 
 // The PIN pad, storage, authorization and transport are local test doubles.
-export async function fixture({ legacy = false, sessionMs = 60000, enroll = true, allowedOrigins } = {}) {
+export async function fixture({ legacy = false, sessionMs = 60000, enroll = true, allowedOrigins, pairedDeviceRpId } = {}) {
   const pending = new Map();
   const requests = [];
   const events = [];
@@ -80,14 +80,14 @@ export async function fixture({ legacy = false, sessionMs = 60000, enroll = true
   };
   const server = createConsentServer({
     credentials, access: { async load() { return record; } }, policy, sessions,
-    relyingPartyId: rp, allowedOrigins: allowedOrigins ?? [origin], sessionMs,
+    relyingPartyId: rp, pairedDeviceRpId, allowedOrigins: allowedOrigins ?? [origin], sessionMs,
   });
   const device = await virtualDevice();
   let sequence = 0;
   const plugins = {
     async connect(_signal, channelId = String(++sequence)) {
       return {
-        serviceId: origin, relyingPartyId: rp, revoked: revoked.signal,
+        serviceId: origin, relyingPartyId: rp, pairedDeviceRpId, revoked: revoked.signal,
         async startRegistration() { return (await server.startRegistration(channelId)).bytes; },
         async start() { return (await server.start(channelId)).bytes; },
         async exchange({ bytes }) {

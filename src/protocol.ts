@@ -1,10 +1,19 @@
 // Internal application messages. The host provides a confidential authenticated channel.
+export interface PairedDeviceProof {
+  readonly version: 1;
+  readonly publicKey: string;
+  readonly signature: string;
+  readonly signatureFormat?: 'der';
+}
 export interface Attestation {
+  readonly pairedDeviceKey?: PairedDeviceProof;
+  readonly deviceKeyOnlyVersion?: 1;
   readonly id: string;
   readonly clientDataJSON: string;
   readonly attestationObject: string;
 }
 export interface Proof {
+  readonly pairedDeviceKeyVersion?: 1;
   readonly id: string;
   readonly clientDataJSON: string;
   readonly authenticatorData: string;
@@ -12,9 +21,9 @@ export interface Proof {
 }
 export interface Click { readonly x: number; readonly y: number }
 export type Response =
-  | { type: 'enroll'; account: string; challenge: string; rpId: string }
+  | { type: 'enroll'; account: string; challenge: string; rpId: string; pairedDeviceKeyVersion?: 1 }
   | { type: 'registered' }
-  | { type: 'device'; challenge: string; rpId: string }
+  | { type: 'device'; challenge: string; rpId: string; pairedDeviceKeyVersion?: 1 }
   | { type: 'credential'; credential: string; wrapper: string; migration: boolean }
   | { type: 'pin'; image: string }
   | { type: 'captcha'; image: string; codeImage: string }
@@ -54,11 +63,38 @@ function parse(bytes: Uint8Array) {
   return { step: field(value.step), value };
 }
 
+function version(value: unknown): 1 {
+  if (value !== 1) throw new Error('Unsupported device key version');
+  return value;
+}
+
+function pairingMarker(p: Record<string, unknown>) {
+  return p.pairedDeviceKeyVersion === undefined ? {} :
+    { pairedDeviceKeyVersion: version(p.pairedDeviceKeyVersion) };
+}
+
+/** Copy only v1 proof fields. The local device handle never enters the callback. */
+export function attestationOf(value: unknown, fields: unknown): Attestation {
+  const source = object(value);
+  const response = object(fields);
+  const proof = { id: field(source.id), clientDataJSON: field(response.clientDataJSON),
+    attestationObject: field(response.attestationObject) };
+  if (source.pairedDeviceKey === undefined && source.deviceKeyOnlyVersion === undefined) return proof;
+  const key = object(source.pairedDeviceKey);
+  if (key.signatureFormat !== undefined && key.signatureFormat !== 'der') throw new Error('Invalid signature format');
+  return {
+    ...proof,
+    pairedDeviceKey: { version: version(key.version), publicKey: field(key.publicKey),
+      signature: field(key.signature), ...(key.signatureFormat === 'der' ? { signatureFormat: 'der' } : {}) },
+    ...(source.deviceKeyOnlyVersion === undefined ? {} : { deviceKeyOnlyVersion: version(source.deviceKeyOnlyVersion) }),
+  };
+}
+
 // Reconstruct only protocol fields. Provider-specific data never goes to the service.
 export function proofOf(id: unknown, response: unknown): Proof {
   const p = object(response);
   return { id: field(id), clientDataJSON: field(p.clientDataJSON),
-    authenticatorData: field(p.authenticatorData), signature: field(p.signature) };
+    authenticatorData: field(p.authenticatorData), signature: field(p.signature), ...pairingMarker(p) };
 }
 export function readReply(bytes: Uint8Array): { step: string; message: Reply } {
   const { step, value: v } = parse(bytes);
@@ -66,11 +102,15 @@ export function readReply(bytes: Uint8Array): { step: string; message: Reply } {
   switch (type) {
     case 'attest': {
       const p = object(v.proof);
-      return { step, message: { type, credential: field(v.credential), proof: {
-        id: field(p.id), clientDataJSON: field(p.clientDataJSON), attestationObject: field(p.attestationObject),
-      } } };
+      if ('userHandle' in p) throw new Error('Unexpected handle');
+      return { step, message: { type, credential: field(v.credential),
+        proof: attestationOf(p, p) } };
     }
-    case 'proof': return { step, message: { type, proof: proofOf(object(v.proof).id, v.proof) } };
+    case 'proof': {
+      const p = object(v.proof);
+      if ('userHandle' in p) throw new Error('Unexpected handle');
+      return { step, message: { type, proof: proofOf(p.id, p) } };
+    }
     case 'identity': return { step, message: { type, account: field(v.account), metadata: field(v.metadata),
       ...(v.replacement === undefined ? {} : { replacement: field(v.replacement) }) } };
     case 'clicks': {
@@ -92,9 +132,9 @@ export function readResponse(bytes: Uint8Array): { step: string; message: Respon
   const type = v.type;
   switch (type) {
     case 'enroll': return { step, message: { type, account: field(v.account),
-      challenge: field(v.challenge), rpId: field(v.rpId) } };
+      challenge: field(v.challenge), rpId: field(v.rpId), ...pairingMarker(v) } };
     case 'registered': return { step, message: { type } };
-    case 'device': return { step, message: { type, challenge: field(v.challenge), rpId: field(v.rpId) } };
+    case 'device': return { step, message: { type, challenge: field(v.challenge), rpId: field(v.rpId), ...pairingMarker(v) } };
     case 'credential': return { step, message: { type, credential: field(v.credential),
       wrapper: field(v.wrapper), migration: flag(v.migration) } };
     case 'captcha': return { step, message: { type, image: field(v.image), codeImage: field(v.codeImage) } };

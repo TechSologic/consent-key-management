@@ -1,4 +1,7 @@
 
+import type { PairedDeviceProof } from './protocol.js';
+export type { PairedDeviceProof } from './protocol.js';
+
 /** Trusted client integration only. The application wires these once. */
 declare const request: unique symbol;
 declare const reply: unique symbol;
@@ -12,6 +15,8 @@ interface Channel {
   /** Fixed, trusted service binding. Never chosen from a server reply. */
   readonly serviceId: string;
   readonly relyingPartyId: string;
+  /** Trusted native RP from the host endpoint. Omit for a browser-only connection. */
+  readonly pairedDeviceRpId?: string;
   readonly revoked?: AbortSignal;
   exchange(message: ConsentRequest, signal: AbortSignal): Promise<Uint8Array>;
   /** Cancel outstanding work and retire this channel. */
@@ -25,16 +30,28 @@ export interface ConsentTransport extends Channel {
 }
 
 /** Provider-specific options and assertion stay on the device side of the boundary. */
-export interface LocalChallenge {
+interface DeviceOptions {
+  /** Present only when the trusted endpoint and server both support pairing. */
+  readonly pairedDevice?: { readonly version: 1; readonly relyingPartyId: string };
+}
+export interface LocalChallenge extends DeviceOptions {
   readonly [request]: 'challenge';
-  readonly options: Readonly<Record<string, unknown>>;
+  readonly options: Readonly<Record<string, unknown> & {
+    challenge: string;
+    rpId: string;
+    userVerification: 'required';
+  }>;
 }
 export interface LocalAssertion {
   readonly [reply]: true;
 }
-export interface RegistrationChallenge {
+export interface RegistrationChallenge extends DeviceOptions {
   readonly [request]: 'registration';
-  readonly options: Readonly<Record<string, unknown>>;
+  readonly options: Readonly<Record<string, unknown> & {
+    challenge: string;
+    rp: { id: string; name: string };
+    user: { id: string; name: string; displayName: string };
+  }>;
 }
 
 /** One device implementation can serve both entry points. Return null on user cancellation. */
@@ -42,6 +59,8 @@ export interface DeviceAuthenticator {
   /** Invoke the platform's credential creation UI. Never log or forward the options. */
   register(challenge: RegistrationChallenge, signal: AbortSignal): Promise<{
     type: string; id: string; rawId: string;
+    pairedDeviceKey?: PairedDeviceProof;
+    deviceKeyOnlyVersion?: 1;
     response: { clientDataJSON: string; attestationObject: string };
   } | null>;
 
@@ -94,7 +113,8 @@ export interface ClientPlugins {
   /** Null only when the platform has no separate session runtime. A failed bridge is an error. */
   readonly sessionBridge: SessionBridge | null;
 }
-export { createConsentClient, readLocalAssertion } from './runtime.js';
+export { createConsentClient } from './runtime.js';
+export { readLocalAssertion } from './device.js';
 
 export interface RegistrationTransport extends Channel {
   startRegistration(signal: AbortSignal): Promise<Uint8Array>;

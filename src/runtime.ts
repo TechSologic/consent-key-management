@@ -1,22 +1,10 @@
 import { Attempt, Stop } from './attempt.js';
-import type { ClientPlugins, ConsentRequest, LocalAssertion, LocalChallenge } from './adapters.js';
+import { pairingOptions, takeAssertion } from './device.js';
+import type { ClientPlugins, ConsentRequest, LocalChallenge } from './adapters.js';
 import type { ConsentClient, ConsentResult } from './client.js';
 import { openCredential, openMetadata, openDataKey } from './keys.js';
 import { SessionLifetime } from './session.js';
-import { encode, readResponse, proofOf, field, type Proof, type Reply, type Response } from './protocol.js';
-
-const assertions = new WeakMap<LocalAssertion, { challenge: LocalChallenge; proof: Proof; handle: string }>();
-
-/** Accept a JSON-form assertion. Keep the device handle out of the wire proof. */
-export function readLocalAssertion(challenge: LocalChallenge, providerResponse: unknown): LocalAssertion {
-  const { id, rawId, type, response } = providerResponse as {
-    id: unknown; rawId: unknown; type: unknown; response: { userHandle: unknown };
-  };
-  if (type !== 'public-key' || id !== rawId) throw new Error('Invalid provider response');
-  const assertion = Object.freeze({}) as LocalAssertion;
-  assertions.set(assertion, { challenge, proof: proofOf(id, response), handle: field(response.userHandle) });
-  return assertion;
-}
+import { encode, readResponse, field, type Reply, type Response } from './protocol.js';
 
 function expect<T extends Response['type']>(message: Response, type: T) {
   if (message.type === 'expired') throw new Stop('expired');
@@ -67,15 +55,14 @@ class Client implements ConsentClient {
 
       const device = expect(frame.message, 'device');
       if (device.rpId !== channel.relyingPartyId) throw new Stop('denied');
-      const challenge = Object.freeze({ options: Object.freeze({
-        challenge: device.challenge, rpId: device.rpId, userVerification: 'required',
-      }) }) as unknown as LocalChallenge;
+      const challenge = Object.freeze({
+        ...pairingOptions(channel, device),
+        options: Object.freeze({ challenge: device.challenge, rpId: device.rpId, userVerification: 'required' }),
+      }) as LocalChallenge;
       const assertion = await attempt.wait(authenticator.authenticate(challenge, signal));
       check();
       if (!assertion) throw new Stop('cancelled');
-      const local = assertions.get(assertion);
-      assertions.delete(assertion);
-      if (!local || local.challenge !== challenge) throw new Stop('denied');
+      const local = takeAssertion(challenge, assertion);
       const credential = expect(await reply({ type: 'proof', proof: local.proof }), 'credential');
       check();
       const opened = await openCredential(credential.credential, local.handle);
