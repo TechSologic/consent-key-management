@@ -53,7 +53,7 @@ The platform supplies credential creation and assertion prompts in WebAuthn JSON
 
 On the server, route enrollment to `startRegistration(channelId)` and sign-in to `start(channelId)`. Both continue through `handle(request)`. Only a final authorized sign-in can create an application session. Route an authorized device removal to `revokeDevice(channelId, credentialId)`. The host must supply independent enrollment and revocation policy decisions. Missing policy methods deny those operations.
 
-The package verifies responses using [SimpleWebAuthn](https://simplewebauthn.dev/docs/packages/server). CredentialRepository supplies find, advance, insert and revoke. Store COSE bytes losslessly, enforce the transactional conditions in the interface and propagate revocation to live channels. Supported device paths include discoverable WebAuthn passkeys, passkeys with a companion key and standalone native v1 credentials. Account creation, invitation authorization and recovery remain host responsibilities.
+See the [host integration guide](HOST-INTEGRATION.md) for the server WebAuthn adapter and encrypted terminal grant. The package verifies responses using [SimpleWebAuthn](https://simplewebauthn.dev/docs/packages/server). CredentialRepository supplies find, advance, insert and revoke. Store COSE bytes losslessly, enforce the transactional conditions in the interface and propagate revocation to live channels. Supported device paths include discoverable WebAuthn passkeys, passkeys with a companion key and standalone native v1 credentials. Account creation, invitation authorization and recovery remain host responsibilities.
 
 ## Paired native devices
 

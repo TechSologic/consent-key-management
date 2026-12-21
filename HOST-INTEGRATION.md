@@ -1,11 +1,36 @@
 # Registered-device integration trial
 
-Managed and federated node sign-in use the same locally packed
-`@techsologic/consent-key-management/grant` entry point. Both hosts keep their
-own WebAuthn, PIN, recovery and session implementations during this trial.
-This exercises the [v2 terminal frame](PROTOCOL.md) through the existing
-encrypted callback channel. It does not replace the entire host flow with
-`createConsentServer` and `createConsentClient`.
+## Server device verification (0.2.0-alpha.3)
+
+The standalone server and both host adapters use `DeviceProofVerifier` from
+`@techsologic/consent-key-management/webauthn`. The adapter injects the host's
+SimpleWebAuthn functions. Each host selects trusted origins and relying parties,
+issues and consumes challenges, checks account and device eligibility, and
+persists credentials and counters. Node administration stays in the node.
+
+- `register(options, pairedRpId)` returns the provider result plus the verified
+  optional paired public key. Omit the second argument to disable pairing.
+  The managed adapter uses its configured RP. Node companion proofs use a
+  device RP distinct from the browser RP. Only store a verified result.
+- `authenticate(options, storedKey)` accepts the original COSE credential in
+  the provider options and the optional paired key from that record. The host
+  chooses the expected RP for this assertion. Paired assertions require user
+  verification and preserve the primary authenticator counter. Perform the
+  conditional counter write even for an unchanged value.
+- The host adapter maps `InvalidDeviceProof` to its validation error. Provider
+  exceptions retain their identity so the existing user-verification prompt
+  can distinguish unavailable verification. The standalone API still returns
+  its normal failure result.
+
+This stage changes no callback or storage fields. Both hosts continue to own
+PIN prompts, recovery and sessions. Run the adapter suite with matching
+package versions in all four host projects. Existing published builds using
+alpha.2 have only the grant integration below.
+
+## Terminal grant (0.2.0-alpha.2)
+
+Both hosts use `@techsologic/consent-key-management/grant` through their
+existing encrypted callback channel.
 
 For `AccessWebAuthn`, the client data key step checks readiness without a
 callback. After authorization the service attaches the serialized grant as

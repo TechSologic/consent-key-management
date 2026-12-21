@@ -1,5 +1,6 @@
 import { verifyAuthenticationResponse, verifyRegistrationResponse } from '@simplewebauthn/server';
-import { pairedCose, pairedOrigin, verifyPairing } from './paired.js';
+import { pairedOrigin } from './paired.js';
+import { DeviceProofVerifier } from './device-verifier.js';
 import type { Attestation, Proof } from './protocol.js';
 
 export interface DeviceCredential {
@@ -38,6 +39,8 @@ interface Trust {
   readonly pairedDeviceRpId?: string;
 }
 
+const verifier = new DeviceProofVerifier({ verifyRegistrationResponse, verifyAuthenticationResponse });
+
 export class WebAuthn {
   constructor(private readonly trust: Trust) {
     if (trust.allowedOrigins.includes(pairedOrigin))
@@ -64,19 +67,17 @@ export class WebAuthn {
       const deviceRp = this.trust.pairedDeviceRpId;
       if (native && !proof.pairedDeviceKey) return null;
       if (proof.pairedDeviceKey && !deviceRp) return null;
-      const result = await verifyRegistrationResponse({
+      const result = await verifier.register({
         ...this.expected(challenge, native), supportedAlgorithmIDs: [-7, -8, -257],
         response: { id, rawId: id, type: 'public-key', clientExtensionResults: {},
-          response: { clientDataJSON, attestationObject } },
-      });
+          response: { clientDataJSON, attestationObject },
+          ...(proof.pairedDeviceKey ? { pairedDeviceKey: proof.pairedDeviceKey } : {}),
+          ...(native ? { deviceKeyOnlyVersion: 1 } : {}) },
+      }, deviceRp);
       if (!result.verified) return null;
       const key = result.registrationInfo.credential;
       if (key.id !== id) return null;
-      const pairedDeviceKey = proof.pairedDeviceKey && deviceRp
-        ? verifyPairing(proof, deviceRp, challenge) : undefined;
-      if (native && (!pairedDeviceKey || result.registrationInfo.fmt !== 'none' ||
-          result.registrationInfo.credentialDeviceType !== 'singleDevice' ||
-          !Buffer.from(key.publicKey).equals(pairedCose(pairedDeviceKey)))) return null;
+      const { pairedDeviceKey } = result;
       return { id, account, relyingPartyId: this.trust.relyingPartyId,
         ...(pairedDeviceKey ? { pairedDeviceKey } : {}),
         ...(native ? { deviceKeyOnlyVersion: 1 as const } : {}),
@@ -91,20 +92,14 @@ export class WebAuthn {
     try {
       const native = proof.pairedDeviceKeyVersion === 1;
       if (!native && device.deviceKeyOnlyVersion !== undefined) return null;
-      let publicKey: Uint8Array<ArrayBuffer>;
-      if (native) {
-        if (!device.pairedDeviceKey) return null;
-        publicKey = pairedCose(device.pairedDeviceKey);
-      } else publicKey = Uint8Array.from(device.publicKey);
-      const result = await verifyAuthenticationResponse({
+      const result = await verifier.authenticate({
         ...this.expected(challenge, native),
-        credential: { id, publicKey, counter: native ? 0 : device.counter },
+        credential: { id, publicKey: Uint8Array.from(device.publicKey), counter: device.counter },
         response: { id, rawId: id, type: 'public-key', clientExtensionResults: {},
-          response: { clientDataJSON, authenticatorData, signature } },
-      });
-      if (!result.verified) return null;
-      // The primary passkey and its companion do not share an authenticator counter.
-      return native ? device.counter : result.authenticationInfo.newCounter;
+          response: { clientDataJSON, authenticatorData, signature,
+            ...(native ? { pairedDeviceKeyVersion: 1 } : {}) } },
+      }, device.pairedDeviceKey);
+      return result.verified ? result.authenticationInfo.newCounter : null;
     } catch { return null; }
   }
 }

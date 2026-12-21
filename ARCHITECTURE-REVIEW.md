@@ -4,7 +4,7 @@
 
 **Original decision for 0.1.0-alpha.4** — Keep one package for both deployments. Proceed with host adapter trials using synthetic accounts. Production replacement still requires native hardware and persistence testing.
 
-This is a source and interoperability review by the implementation author. The managed and node verification modules provide independent comparisons of the generated proofs. No external reviewer or physical device was involved.
+This is a source and interoperability review by the implementation author. The original managed and node modules provided independent comparisons before the verifier moved into the library. The current host tests exercise both adapters against a shared implementation. No external reviewer or physical device was involved.
 
 ## Responsibilities
 
@@ -27,7 +27,7 @@ The public API stays application-neutral. Existing UnoLock purpose strings and t
 
 ## Reproducible evidence
 
-The comparison uses managed server 25964c2 and federated node c9e9f23. The optional host suite imports the original pairedDeviceKey modules and the current client design adapter. Run `npm run test:hosts` from the package beside the host repositories. Run `node design/security-packages/check-consent-package.mjs` from the managed client to build and type-check one tarball across all four configurations.
+The original comparison used managed server 25964c2 and federated node c9e9f23. Before switching hosts to alpha.3, the standalone verifier also passed the nine interoperability checks against b96468f and 6dddbab. The optional host suite now imports the installed WebAuthn adapters and the client design adapter. Run `npm run test:hosts` from the package beside the host repositories. Run `node design/security-packages/check-consent-package.mjs` from the managed client to build and type-check one tarball across all four configurations.
 
 - The interoperability matrix covers two service verifiers, companion and native-only enrollment, and DER and P1363 enrollment signatures. Each case compares the verified credential ID, COSE public key, paired key and counter. The node case supplies a separate synthetic native RP.
 - A separate test changes the native endpoint generation during registration and checks that no attestation is submitted.

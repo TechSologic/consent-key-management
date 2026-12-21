@@ -1,5 +1,5 @@
 // Optional integration check. Run from this repository with the two sibling host checkouts.
-// Import the original server modules without modifying either host or starting a network service.
+// Exercise each host adapter against its installed package without starting a network service.
 import { fixture } from '../demo/fixture.mjs';
 import { nativeDevice } from './fixtures/native-device.mjs';
 import assert from 'node:assert/strict';
@@ -64,22 +64,22 @@ for (const [host, source, nativeRp] of [
         const verified = await verifier.verifySafeRegistration({
           response: registration, expectedChallenge, expectedOrigin,
           expectedRPID: standalone ? nativeRp : primary, requireUserVerification: true,
-        });
+        }, nativeRp);
         assert.equal(verified.verified, true);
         const stored = await f.credentials.find(id);
         const credential = verified.registrationInfo.credential;
         assert.equal(credential.id, stored.id);
         assert.deepEqual(Buffer.from(credential.publicKey), Buffer.from(stored.publicKey));
-        const key = verifier.verifiedPairedDeviceKey(registration, nativeRp, expectedChallenge, id);
+        const key = verified.pairedDeviceKey;
         assert.equal(key, stored.pairedDeviceKey);
         const { id: assertionId, ...response } = proof.proof;
         const signed = await verifier.verifySafeAuthentication({
           response: { id: assertionId, rawId: assertionId, type: 'public-key', clientExtensionResults: {}, response },
           expectedChallenge: challenges.get(proof.step), expectedOrigin, expectedRPID: nativeRp,
-          requireUserVerification: true, credential,
+          requireUserVerification: true, credential: { ...credential, counter: 37 },
         }, key);
         assert.equal(signed.verified, true);
-        assert.equal(signed.authenticationInfo.newCounter, stored.counter);
+        assert.equal(signed.authenticationInfo.newCounter, 37);
       });
     }
   }

@@ -2,10 +2,12 @@
 // The origin, v1 purpose strings and COSE encoding are existing interoperability requirements.
 import { createPublicKey, verify } from 'node:crypto';
 import { isoCBOR } from '@simplewebauthn/server/helpers';
-import type { Attestation } from './protocol.js';
 
 export const pairedOrigin = 'unolock-paired://app';
-const invalid = () => new Error('Invalid paired device key');
+export class InvalidDeviceProof extends Error {
+  constructor() { super('Invalid paired device key'); }
+}
+const invalid = () => new InvalidDeviceProof();
 
 function decode(value: unknown, min: number, max: number): Buffer {
   if (typeof value !== 'string' || value.length > Math.ceil(max * 4 / 3)) throw invalid();
@@ -23,10 +25,9 @@ function publicKey(encoded: string) {
 }
 
 /** Verify possession and bind the device key to this RP, challenge and credential ID. */
-export function verifyPairing(response: Attestation, rpId: string, challenge: string): string {
-  const credentialId = response.id;
-  if (response.deviceKeyOnlyVersion === 1) decode(credentialId, 32, 32);
-  const proof = response.pairedDeviceKey;
+export function verifyPairing(value: unknown, rpId: string, challenge: string, credentialId: string, native: boolean): string {
+  if (native) decode(credentialId, 32, 32);
+  const proof = value as { version?: unknown; publicKey?: unknown; signature?: unknown; signatureFormat?: unknown };
   if (!proof || proof.version !== 1 || typeof proof.publicKey !== 'string') throw invalid();
   const { jwk } = publicKey(proof.publicKey);
   const der = proof.signatureFormat === 'der';
@@ -34,7 +35,7 @@ export function verifyPairing(response: Attestation, rpId: string, challenge: st
   const signature = decode(proof.signature, der ? 8 : 64, der ? 72 : 64);
   try {
     const key = createPublicKey({ format: 'jwk', key: jwk });
-    const purpose = response.deviceKeyOnlyVersion === 1 ? 'UnoLock standalone device key enrollment v1' : 'UnoLock device key enrollment v1';
+    const purpose = native ? 'UnoLock standalone device key enrollment v1' : 'UnoLock device key enrollment v1';
     const message = [purpose, rpId, challenge, credentialId].join('\n');
     if (verify('sha256', Buffer.from(message), { key, dsaEncoding: der ? 'der' : 'ieee-p1363' }, signature)) return proof.publicKey;
   } catch { /* Return a uniform validation error for invalid keys and signatures. */ }

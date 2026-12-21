@@ -1,6 +1,6 @@
 {
   "name": "@techsologic/consent-key-management",
-  "version": "0.2.0-alpha.2",
+  "version": "0.2.0-alpha.3",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
@@ -20,11 +20,16 @@
     "./grant": {
       "types": "./dist/grant.d.ts",
       "default": "./dist/grant.js"
+    },
+    "./webauthn": {
+      "types": "./dist/device-verifier.d.ts",
+      "default": "./dist/device-verifier.js"
     }
   },
   "files": [
     "dist",
     "PROTOCOL.md",
+    "HOST-INTEGRATION.md",
     "RECOVERY.md",
     "ARCHITECTURE-REVIEW.md"
   ],
