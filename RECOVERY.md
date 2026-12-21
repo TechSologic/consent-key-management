@@ -62,6 +62,8 @@ If both host adapters need independent verification of a pending replacement, fi
 
 ### LegacyLink deadline
 
+Both clients enforce a **minimum selection of one month (30 days)** for LegacyLink after the Guard interval and warning period. The selected value already includes that minimum. Do not add another month. This setting does not delay Guard recovery itself. See the LegacyLink editor and guard-limits.ts under each client’s src/app/components/config/guard directory.
+
 Let D be interval plus warning days and M the configured delay in 30-day months. For whole-number settings, the managed production pusher compares elapsed whole months against floor(D / 30) + M once Guard is enabled. The node calculates D + 30 × M days from last activity. The managed configuration expiry check also budgets the full D + 30 × M days.
 
 | Interval | Warning | Delay | Managed month threshold | Node deadline |
