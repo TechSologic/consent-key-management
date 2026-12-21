@@ -16,6 +16,12 @@ npm ci --ignore-scripts
 npm test
 ```
 
+## Platform plugins
+
+Pass a fresh `ClientPlugins` object to `openSafe` for each attempt. Supply a browser or native `SafeDevice`, a service-bound `SafeConnection` and the relevant prompts. Handle provider results locally via `readLocalAssertion`. Only the package encoder builds an outbound callback. Never forward the WebAuthn user handle. Cancel outstanding work on abort and close the connection on teardown.
+
+On the service, supply `ServerPlugins` to `createAccessServer` with trusted origin configuration. Storage plugins preserve the deployed atomic operations and data representation. Additional policy can veto an attempt. Verification, release decisions and key formats remain in the package. No global registration or runtime plugin discovery.
+
 ## Data compatibility
 
 | Data | Preserve | Reference |

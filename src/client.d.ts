@@ -1,7 +1,8 @@
 /** Proposed @techsologic/consent-key-management/client. Normal online access only. */
 import type { SafeDevice, SafeConnection } from './adapters.js';
 
-export interface OpenSafeOptions {
+/** Trusted platform plugins, supplied for this access attempt only. */
+export interface ClientPlugins {
   readonly connection: SafeConnection;
   readonly device: SafeDevice;
   /** Return null to cancel. Coordinates are relative to the original keypad image. */
@@ -11,6 +12,9 @@ export interface OpenSafeOptions {
     Promise<readonly { x: number; y: number }[] | null>;
   /** Only for a supported legacy metadata upgrade. Missing means decline. */
   readonly confirmKeyUpdate?: (signal: AbortSignal) => Promise<boolean>;
+}
+
+export interface OpenSafeOptions extends ClientPlugins {
   readonly signal?: AbortSignal;
 }
 

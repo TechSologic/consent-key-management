@@ -1,5 +1,7 @@
 import { openSafe, type SafeSession, type OpenResult } from '@techsologic/consent-key-management/client';
 import type { SafeConnection, LocalAssertion } from '@techsologic/consent-key-management/adapters';
+import type { SafeDevice } from '@techsologic/consent-key-management/adapters';
+
 declare const result: OpenResult, session: SafeSession;
 declare const assertion: LocalAssertion, connection: SafeConnection, signal: AbortSignal;
 // @ts-expect-error Must handle a failed attempt before using a session.
@@ -10,3 +12,6 @@ session.masterKey;
 connection.exchange(assertion, signal);
 // @ts-expect-error A PIN string doesn't represent the keypad ceremony.
 openSafe({ connection, device: { authenticate: async () => null }, requestPin: async () => '0000' });
+
+// @ts-expect-error Provider objects must pass through the local assertion reader.
+const rawDevice: SafeDevice = { authenticate: async () => ({ response: {} }) };

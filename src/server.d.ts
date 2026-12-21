@@ -33,11 +33,16 @@ export interface AccessPolicy {
   /** Deployment restrictions can veto access. They cannot grant it. */
   check(accessId: string, channelId: string): Promise<'continue' | 'deny'>;
 }
-export declare function createAccessServer(options: {
+/** Deployment plugins implement persistence and additional access restrictions. */
+export interface ServerPlugins {
   readonly store: AccessStore;
   readonly policy: AccessPolicy;
-  readonly relyingPartyId: string;
   /** Deployment's existing channel and challenge state, including single-use consumption. */
   readonly channels: ChannelStore;
+}
+
+export interface AccessServerOptions extends ServerPlugins {
+  readonly relyingPartyId: string;
   readonly allowedOrigins: readonly string[];
-}): AccessServer;
+}
+export declare function createAccessServer(options: AccessServerOptions): AccessServer;
