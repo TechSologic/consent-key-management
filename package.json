@@ -1,6 +1,6 @@
 {
   "name": "@techsologic/consent-key-management",
-  "version": "0.2.0-alpha.0",
+  "version": "0.2.0-alpha.2",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
@@ -16,6 +16,10 @@
     "./server": {
       "types": "./dist/server.d.ts",
       "import": "./dist/server.js"
+    },
+    "./grant": {
+      "types": "./dist/grant.d.ts",
+      "default": "./dist/grant.js"
     }
   },
   "files": [
