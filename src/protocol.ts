@@ -27,19 +27,18 @@ export type Response =
   | { type: 'credential'; credential: string; wrapper: string; migration: boolean }
   | { type: 'pin'; image: string }
   | { type: 'captcha'; image: string; codeImage: string }
-  | { type: 'install'; wrappedKey: string }
-  | { type: 'granted'; lifetimeMs: number; recoveryRemoved: boolean }
+  | { type: 'granted'; wrappedKey: string; lifetimeMs: number; recoveryRemoved: boolean }
   | { type: 'denied' | 'expired' };
 export type Reply =
   | { type: 'attest'; proof: Attestation; credential: string }
   | { type: 'proof'; proof: Proof }
   | { type: 'identity'; account: string; metadata: string; replacement?: string }
-  | { type: 'clicks'; clicks: readonly Click[] }
-  | { type: 'installed' };
+  | { type: 'clicks'; clicks: readonly Click[] };
 
+const protocolVersion = 2;
 const limit = 256 * 1024;
 export function encode(step: string, message: Reply | Response): Uint8Array {
-  const bytes = new TextEncoder().encode(JSON.stringify({ v: 1, step, ...message }));
+  const bytes = new TextEncoder().encode(JSON.stringify({ v: protocolVersion, step, ...message }));
   if (bytes.length > limit) throw new Error('Message too large');
   return bytes;
 }
@@ -59,7 +58,7 @@ function flag(value: unknown): boolean {
 function parse(bytes: Uint8Array) {
   if (!(bytes instanceof Uint8Array) || bytes.length > limit) throw new Error('Invalid message size');
   const value = object(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
-  if (value.v !== 1) throw new Error('Unsupported message');
+  if (value.v !== protocolVersion) throw new Error('Unsupported message');
   return { step: field(value.step), value };
 }
 
@@ -123,13 +122,13 @@ export function readReply(bytes: Uint8Array): { step: string; message: Reply } {
       });
       return { step, message: { type, clicks } };
     }
-    case 'installed': return { step, message: { type } };
     default: throw new Error('Unexpected reply');
   }
 }
 export function readResponse(bytes: Uint8Array): { step: string; message: Response } {
   const { step, value: v } = parse(bytes);
   const type = v.type;
+  if (type !== 'granted' && 'wrappedKey' in v) throw new Error('Unexpected wrapped key');
   switch (type) {
     case 'enroll': return { step, message: { type, account: field(v.account),
       challenge: field(v.challenge), rpId: field(v.rpId), ...pairingMarker(v) } };
@@ -139,12 +138,12 @@ export function readResponse(bytes: Uint8Array): { step: string; message: Respon
       wrapper: field(v.wrapper), migration: flag(v.migration) } };
     case 'captcha': return { step, message: { type, image: field(v.image), codeImage: field(v.codeImage) } };
     case 'pin': return { step, message: { type, image: field(v.image) } };
-    case 'install': return { step, message: { type, wrappedKey: field(v.wrappedKey) } };
     case 'granted': {
+      if (step !== 'end') throw new Error('Nonterminal grant');
       const ms = v.lifetimeMs;
       if (typeof ms !== 'number' || !Number.isSafeInteger(ms) || ms < 1 || ms > 2147483647)
         throw new Error('Invalid lifetime');
-      return { step, message: { type, lifetimeMs: ms, recoveryRemoved: flag(v.recoveryRemoved) } };
+      return { step, message: { type, wrappedKey: field(v.wrappedKey), lifetimeMs: ms, recoveryRemoved: flag(v.recoveryRemoved) } };
     }
     case 'denied': case 'expired': return { step, message: { type } };
     default: throw new Error('Unexpected response');

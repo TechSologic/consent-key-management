@@ -44,8 +44,8 @@ and server policy. It does not imply a fixed number of prompts or key shares.
 | Access identity | Managed `lib/Flow/flows.ts` and `modules/getSafeAccessIDModule.ts` under that directory. Node `src/authz/authzFlowHandler.ts` and `webAuthnModule.ts` | Managed uses GetSafeAccessID after WebAuthnData. Node binds the credential to access server-side and proceeds to DecodeKey. In the clients see `AuthzComponent.handleWebAuthnData` and `handleGetSafeAccessID`. Map both to the same verified credential binding in the proposed interface. |
 | Metadata | `src/app/components/auth/authz.component.ts` — `handleDecodeKey`, `src/app/services/legacy-metadata-migration-guard.service.ts` | Consume the armed phase once. For an unprefixed wrapper require advertised M2 support, explicit confirmation, the same live access and a consistent pinned wrapper. Reject an unknown prefix. No silent rewrap on read. |
 | Owner intent | Managed `lib/Flow/modules/authzModule.ts`, node `src/authz/authzModule.ts`, client `handleGetPinOrCaptcha` | Follow configured policy. A PIN step can be absent. If a pad is requested, pass its image and optional code image. Null cancels without a reply. Submitted positions retain their original coordinates. |
-| Key installation | Each service's `clientDataKeyModule.ts`, client `handleClientDataKey`, `AuthzService.unwrapAndSetClientDataKey` and `src/app/lib/safeCrypto.ts` | The wrapped client data key is intermediate. Preserve the existing ERROR reply on installation failure. Retain host handling for incomplete access and invitation state. No session escapes at this point. |
-| Final authority | Managed `lib/Flow/authzFlowHandler.ts` — `flowSucceeded`, node `src/authz/authzFlowHandler.ts` — final checks and `commitServerMetadataWrapperMigration` | Managed performs additional deployment checks after key processing. Keep all host checks in order. A policy veto, changed access or failed commit must never result in a session. |
+| Final authority | Managed `lib/Flow/authzFlowHandler.ts` — `flowSucceeded`, node `src/authz/authzFlowHandler.ts` — final checks and `commitServerMetadataWrapperMigration` | Managed currently performs additional deployment checks after key processing. In both v2 adapters, complete every check that can deny key access before returning the wrapped key. Revalidate against live state in the release transaction. |
+| Key installation | Each service's `clientDataKeyModule.ts`, client `handleClientDataKey`, `AuthzService.unwrapAndSetClientDataKey` and `src/app/lib/safeCrypto.ts` | In v2, unwrap only from the terminal grant. Local failure closes the attempt without publishing a session. Keep existing ERROR handling on legacy transports only. |
 | Worker and handoff | Client `AuthzComponent.setAuthorized`, `ensureServiceWorkerSessionReady`, `src/app/services/service-worker-session.service.ts`. Workers `src/driver.ts`, `src/nativeDriver.ts`, `src/lib/locksafeStreams.ts` | Preserve early bootstrap with key recovery disabled, final readiness and existing restart rules. Bind registration to the current session and route. A failed worker cannot be treated as an unsupported platform. Close the attempt's worker channel and invalidate late work on teardown. |
 
 ## Changes to the proposed contracts
@@ -64,8 +64,11 @@ variants must stay separate. Never route this payload to the API transport.
 Ordinary app code receives no key export method.
 
 A generic record save cannot represent the existing metadata migration.
-The [server contract](src/server.ts) models a pending update that owns its
-original binding. The existing service transaction remains authoritative.
+The [server contract](src/server.ts) passes the original binding and optional
+replacement to one host transaction. Check account and invitation state,
+revocation, deadline and the original revision and wrapper under the same
+transaction that resolves migration and reads the wrapped data key. Return
+success only after commit. Keep notices durable across lost responses.
 
 | Final host decision for normal device access | Required behavior |
 | --- | --- |
@@ -119,8 +122,8 @@ local test database port. No production schema or key format changed.
 
 Before adoption, compare independent old and new readers and writers with
 supported release fixtures. Include a real browser passkey, paired native
-device, worker replacement, cancellation during prompts and a denied final
-step after key installation. Check administrator and deferred updates with
+device, worker replacement, cancellation during prompts and a final denial that sends
+no wrapped data key in any response. Check administrator and deferred updates with
 synthetic recovery settings. Verify that a committed recovery change remains
 visible even if client handoff fails. Reopen edited Safes on the previous
 supported release. These runtime checks are outstanding. No live Safe was used.

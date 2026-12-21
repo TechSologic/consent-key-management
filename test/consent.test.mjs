@@ -5,6 +5,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import samples from './fixtures/synthetic-formats.json' with { type: 'json' };
 import { deviceBytes, openCredential, openMetadata, openDataKey } from '../dist/keys.js';
 
+import { readReply, readResponse } from '../dist/protocol.js';
+
 const devices = [];
 async function fixture(options) {
   const result = await setup(options);
@@ -40,14 +42,17 @@ for (const legacy of [false, true]) {
 }
 
 test('registered access, private fields stay local, encrypted data survives reopening', async () => {
-  const { client, requests, events, pending, plugins } = await fixture();
+  const { client, requests, responses, events, pending, plugins } = await fixture();
   plugins.prompts.keypad = async () => [{ x: 5, y: 7, extra: 'private' }];
   const { session } = await client.open();
-  assert.deepEqual(requests.map(r => r.type), ['proof', 'identity', 'clicks', 'installed']);
+  assert.deepEqual(requests.map(r => r.type), ['proof', 'identity', 'clicks']);
   assert.deepEqual(Object.keys(requests[0].proof).sort(), ['authenticatorData','clientDataJSON','id','signature']);
   assert.deepEqual(requests[2].clicks, [{ x: 5, y: 7 }]);
   assert.deepEqual(Object.keys(requests[0]).sort(), ['proof', 'step', 'type', 'v']);
-  assert.deepEqual(events, ['release', 'finalize']);
+  assert.deepEqual(events, ['finalize', 'release']);
+  assert.deepEqual(responses.map(r => r.type), ['device', 'credential', 'pin', 'granted']);
+  assert.deepEqual(responses.filter(r => 'wrappedKey' in r).map(r => r.status), ['authorized']);
+  assert.equal(responses.at(-1).wrappedKey, samples.clientData);
   assert.equal(pending.size, 0);
   assert.deepEqual(await client.open(), fail('unavailable'));
   const plain = encode('hello');
@@ -92,13 +97,65 @@ test('cancelled prompt, aborted prompt and provider failure retire the attempt',
   }
 });
 
-test('final denial after installation never starts the bridge or publishes a session', async () => {
+function assertWithheld(f) {
+  assert.equal(f.responses.some(r => r.status === 'authorized' || r.type === 'install' ||
+    r.type === 'granted' || 'wrappedKey' in r), false);
+  assert.equal(JSON.stringify(f.responses).includes(samples.clientData), false);
+  assert.equal(f.events.includes('release'), false);
+  assert.equal(f.events.includes('bridge'), false);
+  assert.equal(f.pending.size, 0);
+}
+
+test('final denial withholds the key across the entire response transcript', async () => {
   const f = await fixture();
-  f.plugins.sessionBridge = { async startSession() { f.events.push('bridge'); } };
-  f.policy.finalize = async () => ({ allowed: false });
+  await withWorker(f, { async startSession() { f.events.push('bridge'); } });
+  f.policy.authorizeAndRelease = async () => ({ allowed: false });
   assert.deepEqual(await f.client.open(), fail('denied'));
-  assert.equal(f.requests.at(-1).type, 'installed');
-  assert.deepEqual(f.events, ['release', 'close']);
+  assert.deepEqual(f.responses.map(r => r.type), ['device', 'credential', 'pin', 'denied']);
+  assertWithheld(f);
+});
+
+test('release rechecks the live binding after prompt approval', async () => {
+  for (const change of ['revision', 'wrapper', 'revocation']) {
+    const f = await fixture({ legacy: true });
+    f.plugins.migration = migration;
+    const transaction = f.policy.authorizeAndRelease;
+    f.policy.authorizeAndRelease = async request => {
+      assert.ok(Object.isFrozen(request));
+      assert.equal(request.wrapper, samples.oldMetadata);
+      if (change === 'revision') f.record.revision = '2';
+      if (change === 'wrapper') f.record.wrapper = samples.metadata;
+      if (change === 'revocation') await f.server.revokeDevice('admin', request.credentialId);
+      return transaction(request);
+    };
+    assert.deepEqual(await f.client.open(), fail('denied'));
+    assert.equal(f.responses.at(-1).type, 'denied');
+    assert.equal(f.events.includes('commit'), false);
+    assertWithheld(f);
+  }
+});
+
+test('storage failure and inconsistent policy outcomes withhold the key', async () => {
+  for (const outcome of [null, { allowed: false }, { allowed: true, migration: 'updated' }]) {
+    const f = await fixture();
+    let called = false;
+    f.policy.authorizeAndRelease = async () => {
+      called = true;
+      if (!outcome) throw new Error('storage unavailable');
+      return { ...outcome, wrappedKey: samples.clientData };
+    };
+    assert.deepEqual(await f.client.open(), fail(outcome ? 'denied' : 'unavailable'));
+    assert.ok(called);
+    assertWithheld(f);
+  }
+});
+
+test('only a v2 terminal grant can carry the wrapped data key', () => {
+  const grant = { v: 2, step: 'end', type: 'granted', wrappedKey: samples.clientData,
+    lifetimeMs: 1000, recoveryRemoved: false };
+  for (const bad of [{ v: 1 }, { type: 'install' }, { step: 'pending' }, { wrappedKey: '' },
+    { type: 'denied' }]) assert.throws(() => readResponse(encode({ ...grant, ...bad })));
+  assert.throws(() => readReply(encode({ v: 2, step: 'pending', type: 'installed' })));
 });
 
 test('expiry and service revocation invalidate retained keys', async () => {
@@ -131,7 +188,7 @@ test('only an authorized update writes M2 and the next open skips migration', as
   f.plugins.migration = migration;
   const result = await f.client.open();
   result.session.close();
-  assert.deepEqual(f.events, ['release', 'finalize', 'commit', 'close']);
+  assert.deepEqual(f.events, ['finalize', 'commit', 'release', 'close']);
   assert.match(f.record.wrapper, /^M2:/);
   delete f.plugins.migration;
   (await f.client.open()).session.close();
@@ -139,19 +196,19 @@ test('only an authorized update writes M2 and the next open skips migration', as
 });
 
 test('no replacement committed on conflict or denied authorization', async () => {
-  for (const allowed of [true, false]) {
-    const f = await fixture({ legacy: true });
+  for (const migrationOutcome of ['conflict', 'denied']) {
+    const f = await fixture({ legacy: true, migrationOutcome });
     f.plugins.migration = migration;
-    f.policy.finalize = async () => ({ allowed, update: { async commit() { return 'conflict'; } } });
+    if (migrationOutcome === 'denied') f.policy.authorizeAndRelease = async () => ({ allowed: false });
     assert.deepEqual(await f.client.open(), fail('denied'));
     assert.equal(f.record.wrapper, samples.oldMetadata);
+    assertWithheld(f);
   }
 });
 
 test('committed recovery change reported even when worker handoff fails', async () => {
-  const f = await fixture({ legacy: true });
+  const f = await fixture({ legacy: true, migrationOutcome: 'recovery-removed' });
   f.plugins.migration = { ...migration, async recoveryRemoved() { f.events.push('notice'); } };
-  f.policy.finalize = async () => ({ allowed: true, update: { async commit() { return 'recovery-removed'; } } });
   const connect = f.plugins.connect;
   const channelKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt']);
   f.plugins.connect = async () => ({ ...await connect(), channelKey });
@@ -163,7 +220,16 @@ test('committed recovery change reported even when worker handoff fails', async 
   };
   assert.deepEqual(await f.client.open(), fail('unavailable'));
   assert.deepEqual(copy, new Uint8Array(32));
-  assert.deepEqual(f.events, ['release', 'notice', 'bridge', 'close', 'teardown']);
+  assert.deepEqual(f.events, ['finalize', 'commit', 'release', 'notice', 'bridge', 'close', 'teardown']);
+});
+
+test('a committed recovery removal is reported even when local unwrap fails', async () => {
+  const f = await fixture({ legacy: true, migrationOutcome: 'recovery-removed' });
+  f.plugins.migration = { ...migration, async recoveryRemoved() { f.events.push('notice'); } };
+  const transaction = f.policy.authorizeAndRelease;
+  f.policy.authorizeAndRelease = async request => ({ ...await transaction(request), wrappedKey: 'invalid' });
+  assert.deepEqual(await f.client.open(), fail('unavailable'));
+  assert.deepEqual(f.events, ['finalize', 'commit', 'release', 'notice', 'close']);
 });
 
 test('steps are channel-bound, single use and expire', async () => {
@@ -172,7 +238,7 @@ test('steps are channel-bound, single use and expire', async () => {
     const { step, challenge } = JSON.parse(new TextDecoder().decode((await f.server.start('a')).bytes));
     const { id, response } = await f.device.get({ challenge, rpId: 'app.example', userVerification: 'required' });
     const { clientDataJSON, authenticatorData, signature } = response;
-    return encode({ v: 1, step, type: 'proof', proof: { id, clientDataJSON, authenticatorData, signature } });
+    return encode({ v: 2, step, type: 'proof', proof: { id, clientDataJSON, authenticatorData, signature } });
   };
   const send = (bytes, channelId = 'a') => f.server.handle({ channelId, bytes });
   const bytes = await start();
@@ -187,9 +253,8 @@ test('steps are channel-bound, single use and expire', async () => {
 });
 
 test('deferred update opens without changing recovery or stored metadata', async () => {
-  const f = await fixture({ legacy: true });
+  const f = await fixture({ legacy: true, migrationOutcome: 'deferred' });
   f.plugins.migration = migration;
-  f.policy.finalize = async () => ({ allowed: true, update: { async commit() { return 'deferred'; } } });
   (await f.client.open()).session.close();
   assert.equal(f.record.wrapper, samples.oldMetadata);
 });
@@ -299,13 +364,14 @@ test('withdrawn enrollment authority during the device prompt prevents persisten
 
 test('a registered device still needs fresh account authorization before receiving a session', async () => {
   const f = await fixture({ enroll: false });
-  const finalize = f.policy.finalize;
-  f.policy.finalize = async () => ({ allowed: false });
+  const finalize = f.policy.authorizeAndRelease;
+  f.policy.authorizeAndRelease = async () => ({ allowed: false });
   assert.deepEqual(await f.registrar.register(), { ok: true });
   assert.deepEqual(f.events, ['close']);
   assert.deepEqual(await f.client.open(), fail('denied'));
-  assert.deepEqual(f.requests.map(r => r.type), ['attest', 'proof', 'identity', 'clicks', 'installed']);
-  f.policy.finalize = finalize;
+  assert.deepEqual(f.requests.map(r => r.type), ['attest', 'proof', 'identity', 'clicks']);
+  assertWithheld(f);
+  f.policy.authorizeAndRelease = finalize;
   const result = await f.client.open();
   assert.ok(result.ok);
   result.session.close();
@@ -321,9 +387,9 @@ test('explicit approval without a PIN still requires WebAuthn and final policy',
   const result = await f.client.open();
   assert.ok(result.ok);
   result.session.close();
-  assert.deepEqual(f.requests.map(r => r.type), ['proof', 'identity', 'installed']);
-  assert.deepEqual(f.events, ['release', 'finalize', 'close']);
-  f.policy.finalize = async () => ({ allowed: false });
+  assert.deepEqual(f.requests.map(r => r.type), ['proof', 'identity']);
+  assert.deepEqual(f.events, ['finalize', 'release', 'close']);
+  f.policy.authorizeAndRelease = async () => ({ allowed: false });
   assert.deepEqual(await f.client.open(), fail('denied'));
 });
 
@@ -358,7 +424,7 @@ test('server selects CAPTCHA then PIN and preserves the staged key update', asyn
   assert.equal(clicks.length, 2);
   assert.notEqual(clicks[0].step, clicks[1].step);
   for (const message of clicks) assert.deepEqual(Object.keys(message).sort(), ['clicks', 'step', 'type', 'v']);
-  assert.deepEqual(f.events, ['release', 'finalize', 'commit', 'close']);
+  assert.deepEqual(f.events, ['finalize', 'commit', 'release', 'close']);
 });
 
 test('cancelling the second prompt sends no further answer or key update', async () => {
@@ -472,7 +538,7 @@ test('expiry during worker readiness aborts the plugin before publishing any ses
   });
   assert.deepEqual(await f.client.open(), fail('expired'));
   assert.equal(signal.aborted, true);
-  assert.deepEqual(f.events, ['release', 'finalize', 'close', 'teardown']);
+  assert.deepEqual(f.events, ['finalize', 'release', 'close', 'teardown']);
 });
 
 test('revocation during worker startup invalidates the bootstrap copy and ignores late success', interactive, async () => {
@@ -495,7 +561,7 @@ test('revocation during worker startup invalidates the bootstrap copy and ignore
   assert.deepEqual(await f.client.open(), fail('unavailable'));
   release.resolve();
   await delay(0);
-  assert.deepEqual(f.events, ['release', 'finalize', 'close', 'teardown']);
+  assert.deepEqual(f.events, ['finalize', 'release', 'close', 'teardown']);
 });
 
 test('close invalidates keys immediately and waits for exactly one worker teardown', interactive, async () => {

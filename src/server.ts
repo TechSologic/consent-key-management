@@ -22,6 +22,7 @@ export interface Binding {
   readonly account: string;
   readonly credentialId: string;
   readonly revision: string;
+  readonly wrapper: string;
 }
 export type AuthorizationDecision =
   | { readonly type: 'approved' }
@@ -37,38 +38,45 @@ export interface PadAnswer {
 }
 
 export interface AccessRecord extends Binding {
-  readonly wrapper: string;
   readonly supportsMigration: boolean;
   /** Existing service validates the control key and applicable account policy. */
   checkMetadata(metadata: string): Promise<boolean>;
-  /** Called first with null, then once per answered prompt. Only explicit approval permits key release. */
+  /** Called first with null, then once per answered prompt. Approval completes prompts only. */
   authorize(answer: PadAnswer | null): Promise<AuthorizationDecision>;
-  releaseWrappedKey(): Promise<string>;
 }
 export interface AccessRepository {
   /** Return only a current enabled record for this exact credential and account. */
   load(account: string, credentialId: string): Promise<AccessRecord | null>;
 }
-export interface PendingKeyUpdate {
-  /** Bound to the original account, wrapper and revision. Commit atomically once. */
-  commit(): Promise<'updated' | 'recovery-removed' | 'deferred' | 'conflict'>;
+export interface KeyReleaseRequest extends Binding {
+  readonly channelId: string;
+  readonly relyingPartyId: string;
+  /** Absolute attempt deadline, in milliseconds since the epoch. */
+  readonly expiresAt: number;
+  readonly replacement?: string;
 }
+export type KeyReleaseDecision =
+  | { readonly allowed: false }
+  | { readonly allowed: true; readonly wrappedKey: string;
+      readonly migration: 'none' | 'updated' | 'recovery-removed' | 'deferred' };
+
 export interface AccessPolicy {
   /** Only grant enrollment on an independently authorized channel. */
   enrollment?(channelId: string): Promise<Enrollment | null>;
   revocation?(channelId: string, credentialId: string): Promise<Enrollment | null>;
-  /** Recheck authority against the current store. Never accept a replacement without a transaction. */
-  finalize(channelId: string, binding: Binding, replacement?: string): Promise<
-    | { readonly allowed: false }
-    | { readonly allowed: true; readonly update: PendingKeyUpdate | null }
-  >;
+  /**
+   * One host transaction. Check the live channel, credential, RP, account, revision,
+   * wrapper, deadline and all key-access policy. Resolve any conditional migration
+   * and return the wrapped data key from that same snapshot only on success.
+   * Deny on conflict. No later step can retract a returned key.
+   */
+  authorizeAndRelease(request: KeyReleaseRequest): Promise<KeyReleaseDecision>;
 }
 type Phase =
   | { next: 'attest'; challenge: string; grant: Enrollment }
   | { next: 'proof'; challenge: string }
   | { next: 'identity'; binding: Binding }
-  | { next: 'clicks'; binding: Binding; replacement?: string; padId: string; kind: 'pin' | 'captcha' }
-  | { next: 'installed'; binding: Binding; replacement?: string };
+  | { next: 'clicks'; binding: Binding; replacement?: string; padId: string; kind: 'pin' | 'captcha' };
 export type PendingStep = Phase & { readonly expiresAt: number };
 
 export interface SessionStore {
@@ -177,9 +185,9 @@ class Server implements ConsentServer {
       const credentialId = message.proof.id;
       const record = await access.load(account, credentialId);
       if (!record || record.account !== account || record.credentialId !== credentialId) return deny();
-      const binding = { account, credentialId, revision: field(record.revision) };
+      const binding = { account, credentialId, revision: field(record.revision), wrapper: field(record.wrapper) };
       return this.issue(channel, expiresAt, { next: 'identity', binding },
-        { type: 'credential', credential, wrapper: record.wrapper, migration: record.supportsMigration });
+        { type: 'credential', credential, wrapper: binding.wrapper, migration: record.supportsMigration });
     }
 
     const { binding } = state;
@@ -188,17 +196,8 @@ class Server implements ConsentServer {
         active.relyingPartyId !== relyingPartyId) return deny();
     const record = await access.load(binding.account, binding.credentialId);
     if (!record || record.account !== binding.account || record.credentialId !== binding.credentialId
-      || record.revision !== binding.revision || Date.now() >= expiresAt) return deny();
-
-    if (state.next === 'installed') {
-      const decision = await policy.finalize(channel, binding, state.replacement);
-      if (!decision.allowed || !!decision.update !== (state.replacement !== undefined)) return deny();
-      if (Date.now() >= expiresAt) return expired();
-      const result = await decision.update?.commit();
-      if (decision.update && result !== 'updated' && result !== 'recovery-removed' && result !== 'deferred') return deny();
-      return finish({ type: 'granted', recoveryRemoved: result === 'recovery-removed',
-        lifetimeMs: this.#options.sessionMs ?? 300000 });
-    }
+      || record.revision !== binding.revision || record.wrapper !== binding.wrapper) return deny();
+    if (Date.now() >= expiresAt) return expired();
 
     let replacement: string | undefined;
     let answer: PadAnswer | null = null;
@@ -229,9 +228,18 @@ class Server implements ConsentServer {
       case 'approved': break;
       default: return deny();
     }
-    const wrappedKey = await record.releaseWrappedKey();
-    return this.issue(channel, expiresAt, { next: 'installed', ...pending },
-      { type: 'install', wrappedKey: field(wrappedKey) });
+    // No session-store write, second key lookup or policy decision after this transaction.
+    const release = await policy.authorizeAndRelease(Object.freeze({
+      ...binding, channelId: channel, relyingPartyId, expiresAt,
+      ...(replacement ? { replacement } : {}),
+    }));
+    if (Date.now() >= expiresAt) return expired();
+    if (release?.allowed !== true || typeof release.wrappedKey !== 'string' || !release.wrappedKey) return deny();
+    const outcome = release.migration;
+    if (replacement === undefined ? outcome !== 'none'
+      : outcome !== 'updated' && outcome !== 'recovery-removed' && outcome !== 'deferred') return deny();
+    return finish({ type: 'granted', wrappedKey: release.wrappedKey,
+      recoveryRemoved: outcome === 'recovery-removed', lifetimeMs: this.#options.sessionMs ?? 300000 });
   }
 }
 export function createConsentServer(options: ConsentServerOptions): ConsentServer {

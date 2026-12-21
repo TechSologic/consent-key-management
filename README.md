@@ -1,6 +1,6 @@
 # Consent and Key Management
 
-`@techsologic/consent-key-management` is a private standalone implementation of WebAuthn device registration, consent and revocation. It has no production connections. The [v1 protocol](PROTOCOL.md) describes each callback and host obligation.
+`@techsologic/consent-key-management` is a private standalone implementation of WebAuthn device registration, consent and revocation. It has no production connections. The [v2 protocol](PROTOCOL.md) describes each callback and host obligation.
 
 ## Run locally
 
@@ -49,6 +49,8 @@ Use one `DeviceAuthenticator` for both operations. Its `register` method receive
 
 The platform supplies credential creation and assertion prompts in WebAuthn JSON form. Map a user cancellation to null. Provisioning supplies a disposable copy of the already authorized account access key. The library generates the device key, constructs the local creation options, writes the G2 envelope, extracts the returning user handle and opens the credential. The handle and creation options stay inside the trusted device boundary.
 
+**Upgrading from 0.1.0-alpha.4** — Deploy matching v2 clients and services and drain or discard outstanding v1 steps. There is no fallback. Replace `AccessPolicy.finalize`, `PendingKeyUpdate` and `AccessRecord.releaseWrappedKey` with one `AccessPolicy.authorizeAndRelease` transaction. Move every key-access veto into or ahead of that transaction. Only a terminal grant carries the wrapped data key. Remove the `install` and `installed` exchange. Stored credentials, key wrappers and native v1 proofs keep their existing encodings.
+
 On the server, route enrollment to `startRegistration(channelId)` and sign-in to `start(channelId)`. Both continue through `handle(request)`. Only a final authorized sign-in can create an application session. Route an authorized device removal to `revokeDevice(channelId, credentialId)`. The host must supply independent enrollment and revocation policy decisions. Missing policy methods deny those operations.
 
 The package verifies responses using [SimpleWebAuthn](https://simplewebauthn.dev/docs/packages/server). CredentialRepository supplies find, advance, insert and revoke. Store COSE bytes losslessly, enforce the transactional conditions in the interface and propagate revocation to live channels. Supported device paths include discoverable WebAuthn passkeys, passkeys with a companion key and standalone native v1 credentials. Account creation, invitation authorization and recovery remain host responsibilities.
@@ -72,7 +74,7 @@ The application still calls `client.open()`. The server calls `AccessRecord.auth
 | `denied` or missing decision | Stop before releasing a wrapped key. |
 | `pin` with id and image | Ask the client to display the PIN pad. |
 | `captcha` with id, image and codeImage | Display the keypad and the code image. |
-| `approved` | Release the wrapped key for local installation. Final authorization still applies. |
+| `approved` | Prompts are satisfied. Invoke the final host transaction. |
 
 The trusted host owns pad mappings, attempt limits and all required checks. Only return `approved` when account policy is satisfied, including on accounts with no PIN. Do not treat a missing configuration or an unavailable store as approval.
 
@@ -160,9 +162,9 @@ Product-specific field names belong in the adapter. See the
 | Credential object | Legacy unprefixed Base64 with 16-byte IV and `G2:` Base64 with 12-byte IV. Preserve UTF-8 JSON field names. | decryptCredentialObject |
 | Server metadata key | Unprefixed legacy and `M2:` wrappers. Preserve counter followed by ciphertext, Base64, key selection and key derivation parameters. Reject unknown prefixes. Confirmation and final server commit still govern upgrade. | Key handling, access policy |
 | Client data master key | Existing Base64 AWS Encryption SDK message, key namespace `aes-namespace`, access keyring name `passphrase`, context `safeID=UnoLock` and `type=clientDataKey`. Preserve the subsequent content keyring name `clientDataKey`. | SafeCrypto |
-| Existing host callbacks (outside v1) | Preserve `state`, optional `exp`, exactly one of `u` or `e`, nonce, second-based time and exact callback names including `GetWebAuthnConnectonType`. Keep bootstrap and failure handling. Encrypted actions require `G2:` even though credential objects allow a legacy reader. | DTO, decoder, transport |
+| Existing host callbacks (outside v2) | Preserve `state`, optional `exp`, exactly one of `u` or `e`, nonce, second-based time and exact callback names including `GetWebAuthnConnectonType`. Keep bootstrap and failure handling. Encrypted actions require `G2:` even though credential objects allow a legacy reader. | DTO, decoder, transport |
 
-The compatibility table describes existing UnoLock encodings. v1 has its own callback messages. The friendly public option names never become serialized keys. Preserve casing,
+The compatibility table describes existing UnoLock encodings. v2 has its own callback messages. The friendly public option names never become serialized keys. Preserve casing,
 omitted fields, explicit null semantics, byte order, padding, text encoding,
 context labels and authenticated bytes. Never normalize signed JSON. Preserve
 existing writer choices for older data, including when an update is allowed.

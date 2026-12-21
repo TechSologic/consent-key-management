@@ -1,4 +1,4 @@
-# Registered-device consent v1
+# Registered-device consent v2
 
 This is a standalone application protocol for a client and service that have already established a confidential, authenticated channel. Frames contain sensitive metadata. Never log them or send them over a bare socket. The demo passes bytes in process. The host owns service trust, channel setup, replay protection at the transport layer, rate limits, credential storage, application policy and session persistence. The package owns WebAuthn verification. Both deployments use the same messages.
 
@@ -36,7 +36,7 @@ The local provider returns pairing data beside the registration response. Its as
 
 ## Encoding
 
-Each frame is a UTF-8 JSON object of at most 262144 bytes. Include numeric `v` equal to 1, string `type` and string `step`. Strings in the table are nonempty. Send only named fields. Receivers extract recognized fields and reject unsupported versions, missing required fields, invalid types and unexpected steps. Preserve opaque strings verbatim. Omit absent optional fields. No JSON class tags or language-specific objects are needed.
+Each frame is a UTF-8 JSON object of at most 262144 bytes. Include numeric `v` equal to 2, string `type` and string `step`. Strings in the table are nonempty. Send only named fields. Receivers extract recognized fields and reject unsupported versions, missing required fields, invalid types and unexpected steps. Preserve opaque strings verbatim. Omit absent optional fields. No JSON class tags or language-specific objects are needed.
 
 The host calls `start` on a fresh channel. Each intermediate response supplies a random step token (32 bytes as unpadded Base64URL). Echo it exactly once on the same channel. The service obtains channel identity from trusted context. It atomically consumes each step and checks the original attempt deadline (default 120 seconds). A lost response requires a fresh attempt. Hosts must expire abandoned entries and discard state on channel closure.
 
@@ -46,31 +46,31 @@ The host calls `start` on a fresh channel. Each intermediate response supplies a
 | credential | credential, wrapper, migration (boolean) | identity | account, metadata, optional replacement |
 | pin | image | clicks | clicks array |
 | captcha | image, codeImage | clicks | clicks array |
-| install | wrappedKey | installed | none |
-| granted | lifetimeMs (integer), recoveryRemoved (boolean) | — | terminal |
+| granted | wrappedKey, lifetimeMs (integer), recoveryRemoved (boolean) | — | terminal |
 | denied or expired | none | — | terminal |
 
-Terminal frames use step `end`. For example, a successful installation acknowledgement and the following grant have these shapes. The example step is illustrative.
+Terminal frames use step `end`. Only the terminal authorization grant carries the wrapped client data key (CDMK). The value below is illustrative.
 
 ```json
-{"v":1,"step":"example","type":"installed"}
+{"v":2,"step":"end","type":"granted","wrappedKey":"opaque-value","lifetimeMs":300000,"recoveryRemoved":false}
 ```
 ```json
-{"v":1,"step":"end","type":"granted","lifetimeMs":300000,"recoveryRemoved":false}
+{"v":2,"step":"end","type":"denied"}
 ```
 
 1. Match the configured relying party before prompting. The standard proof contains only `id`, `clientDataJSON`, `authenticatorData` and `signature` as provider-encoded strings. A WebAuthn adapter uses Base64URL for binary fields. Challenge bytes are supplied as unpadded Base64URL. Require user verification. The library checks the enabled credential, signed assertion, challenge, relying party, allowed origin and required user verification. Persist the returned signature counter against the original active record before releasing the credential envelope. A storage conflict stops the attempt. Hosts apply additional account policy. The local user handle stays on the client.
 2. Open the credential locally. Match its account with the verified service binding. Open the metadata wrapper locally and return the resulting metadata for service validation. An unprefixed wrapper requires advertised migration support, explicit approval and a persistent, service-scoped consistency guard before opening. Include a fresh M2 replacement only in that case. Never send unwrapped device, access, channel or data keys.
-3. After identity validation, the host decides whether to deny, approve or request a PIN or CAPTCHA. On approval, proceed to install. For a prompt, display the keypad image and, for CAPTCHA, the code image. Return 1 to 128 ordered objects with finite numeric x and y. The server binds the pad ID and kind to the one-use step. It evaluates each answer against current policy and may issue another prompt under the original deadline. A CAPTCHA answer does not establish a PIN. Cancellation closes the channel without submitting the current answer.
-4. Import the wrapped data key locally before acknowledging installation. Acknowledgement confers no application authority. The host must check current account, credential, revision and authorization before granting. A pending update must conditionally commit against that exact binding. A deferred update preserves the old wrapper and recovery configuration. A conflict denies access. Report committed recovery removal even if local startup subsequently fails.
-5. A grant specifies a positive lifetime in milliseconds up to 2147483647, default 300000. Start the local lifetime on receipt. Publish a session only after any required bridge is ready. Local close, expiry and host revocation disable retained key managers and suppress late results. Hosts enforce their own absolute authorization deadlines independently.
+3. After identity validation, the host decides whether to deny, approve or request a PIN or CAPTCHA. Approval satisfies the prompt requirement only. For a prompt, display the keypad image and, for CAPTCHA, the code image. Return 1 to 128 ordered objects with finite numeric x and y. The server binds the pad ID and kind to the one-use step. It evaluates each answer against current policy and may issue another prompt under the original deadline. A CAPTCHA answer does not establish a PIN. Cancellation closes the channel without submitting the current answer.
+4. The service calls `AccessPolicy.authorizeAndRelease` with the original binding and optional confirmed replacement. In one transaction check live channel authority, active credential, relying party, account eligibility, revision, original wrapper, deadline and every other condition for releasing the CDMK. Resolve migration and select the corresponding wrapped key in that transaction. A conflict denies access. Return success only after commit. The frozen request preserves the expected values. The host must enforce these conditions against live storage.
+5. Without a replacement, success requires `migration: 'none'`. With a replacement, report `updated` or `recovery-removed` for a committed change, or `deferred` to preserve the original wrapper and recovery configuration. Denial, expiry and failed storage operations must never send the key. On success the service sends the grant directly. There is no installation acknowledgement.
+6. A grant specifies a positive lifetime in milliseconds up to 2147483647, default 300000. Start the local lifetime on receipt. Report committed recovery removal before local key import. Unwrap the CDMK locally. Publish a session only after any required bridge is ready. Local close, expiry and host revocation disable retained key managers and suppress late results. Hosts enforce their own absolute authorization deadlines independently.
 
 ## Local lifecycle
 
-Registration and authentication share a device adapter. This change adds no wire fields. The caller’s cancellation signal ends at session publication. Revocation and the service lifetime remain active throughout worker startup and the published session. Disable local keys before waiting for shutdown. A client must drain outstanding bridge work and complete worker cleanup before starting another connection.
+Registration and authentication share a device adapter. The caller’s cancellation signal ends at session publication. Revocation and the service lifetime remain active throughout worker startup and the published session. Disable local keys before waiting for shutdown. A client must drain outstanding bridge work and complete worker cleanup before starting another connection.
 
 ## Failure and compatibility
 
-A denial or expiry can end any exchange. Cancel locally by aborting the opening operation. Plugins must honor the signal. A transport or storage failure must terminate the channel. Do not retry a pending write based on a missing acknowledgement. Reconcile committed changes with authoritative storage on reconnect.
+A denial or expiry can end any exchange. Cancel locally by aborting the opening operation. Plugins must honor the signal. A transport or storage failure must terminate the channel. Do not retry a pending write based on a missing acknowledgement. A migration can commit even if the grant is lost, expires in transit or local installation fails. Persist any required recovery notice with the change and reconcile with authoritative storage on reconnect. Local failure cannot undo a server commit or retract a delivered key.
 
 This protocol replaces the callback sequence for the standalone pair only. The managed and node wire codecs remain in their hosts. Stored data formats are versioned independently. See the README for supported readers. Agent authorization and a Python implementation are separate future work.

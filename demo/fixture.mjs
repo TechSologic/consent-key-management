@@ -5,9 +5,15 @@ import { createConsentServer } from '@techsologic/consent-key-management/server'
 import samples from '../test/fixtures/synthetic-formats.json' with { type: 'json' };
 
 // The PIN pad, storage, authorization and transport are local test doubles.
-export async function fixture({ legacy = false, sessionMs = 60000, enroll = true, allowedOrigins, pairedDeviceRpId } = {}) {
+export async function fixture({ legacy = false, sessionMs = 60000, enroll = true, allowedOrigins, pairedDeviceRpId, migrationOutcome = 'updated' } = {}) {
   const pending = new Map();
   const requests = [];
+  const responses = [];
+  const channels = new Set();
+  function capture(frame) {
+    responses.push({ status: frame.status, ...JSON.parse(new TextDecoder().decode(frame.bytes)) });
+    return frame.bytes;
+  }
   const events = [];
   const revoked = new AbortController();
   const rp = 'app.example';
@@ -23,7 +29,6 @@ export async function fixture({ legacy = false, sessionMs = 60000, enroll = true
         && clicks[0].x === 5 && clicks[0].y === 7;
       return { type: accepted ? 'approved' : 'denied' };
     },
-    async releaseWrappedKey() { events.push('release'); return samples.clientData; },
   };
   let stored;
   const credentials = {
@@ -53,20 +58,28 @@ export async function fixture({ legacy = false, sessionMs = 60000, enroll = true
     async revocation(channel) {
       return channel === 'admin' ? { account: record.account, revision: record.revision } : null;
     },
-    async finalize(channel, binding, replacement) {
+    async authorizeAndRelease(request) {
+      // One synchronous critical section in this single-process fixture. A real
+      // adapter must use an equivalent conditional transaction in its store.
       events.push('finalize');
-      const current = () => binding.revision === record.revision && binding.account === record.account
-        && binding.credentialId === record.credentialId;
-      if (!current()) return { allowed: false };
-      return { allowed: true, update: replacement ? {
-        async commit() {
-          if (!current()) return 'conflict';
-          record.wrapper = replacement;
+      if (!channels.has(request.channelId) || revoked.signal.aborted || Date.now() >= request.expiresAt
+          || !stored || stored.id !== request.credentialId || stored.account !== request.account
+          || stored.relyingPartyId !== request.relyingPartyId || record.account !== request.account
+          || record.credentialId !== request.credentialId || record.revision !== request.revision
+          || record.wrapper !== request.wrapper) return { allowed: false };
+
+      let migration = 'none';
+      if (request.replacement !== undefined) {
+        if (!record.supportsMigration || migrationOutcome === 'conflict') return { allowed: false };
+        migration = migrationOutcome;
+        if (migration === 'updated' || migration === 'recovery-removed') {
+          record.wrapper = request.replacement;
           record.revision = String(Number(record.revision) + 1);
           events.push('commit');
-          return 'updated';
-        },
-      } : null };
+        } else if (migration !== 'deferred') return { allowed: false };
+      }
+      events.push('release');
+      return { allowed: true, wrappedKey: samples.clientData, migration };
     },
   };
   const sessions = {
@@ -86,15 +99,17 @@ export async function fixture({ legacy = false, sessionMs = 60000, enroll = true
   let sequence = 0;
   const plugins = {
     async connect(_signal, channelId = String(++sequence)) {
+      channels.add(channelId);
       return {
         serviceId: origin, relyingPartyId: rp, pairedDeviceRpId, revoked: revoked.signal,
-        async startRegistration() { return (await server.startRegistration(channelId)).bytes; },
-        async start() { return (await server.start(channelId)).bytes; },
+        async startRegistration() { return capture(await server.startRegistration(channelId)); },
+        async start() { return capture(await server.start(channelId)); },
         async exchange({ bytes }) {
           requests.push(JSON.parse(new TextDecoder().decode(bytes)));
-          return (await server.handle({ channelId, bytes })).bytes;
+          return capture(await server.handle({ channelId, bytes }));
         },
         close() {
+          channels.delete(channelId);
           events.push('close');
           for (const key of pending.keys()) if (key.startsWith(channelId + '/')) pending.delete(key);
         },
@@ -122,8 +137,8 @@ export async function fixture({ legacy = false, sessionMs = 60000, enroll = true
       await device.close();
       throw new Error('Fixture registration failed: ' + result.reason);
     }
-    requests.length = events.length = 0;
+    requests.length = responses.length = events.length = 0;
   }
   return { client: createConsentClient(plugins), plugins, server, record, credentials, policy,
-    registration, registrar, device, pending, events, requests, revoked };
+    registration, registrar, device, pending, events, requests, responses, revoked };
 }

@@ -44,12 +44,12 @@ class Client implements ConsentClient {
       field(channel.serviceId);
       let frame = readResponse(await attempt.wait(channel.start(signal)));
       check();
-      const reply = async (message: Reply) => {
+      const reply = async (message: Reply, mayCommit = false) => {
         check();
         const request = { bytes: encode(frame.step, message) } as ConsentRequest;
         const exchange = channel.exchange(request, signal);
         // The final reply can report a committed recovery configuration change.
-        frame = readResponse(await (message.type === 'installed' ? exchange : attempt.wait(exchange)));
+        frame = readResponse(await (mayCommit ? exchange : attempt.wait(exchange)));
         return frame.message;
       };
 
@@ -77,7 +77,7 @@ class Client implements ConsentClient {
         check();
       }
       const identity = await openMetadata(access, credential.wrapper, legacy);
-      let next = await reply({ type: 'identity', account: opened.account, ...identity });
+      let next = await reply({ type: 'identity', account: opened.account, ...identity }, legacy);
       while (next.type === 'pin' || next.type === 'captcha') {
         check();
         const prompt = next.type === 'pin' ? { image: next.image }
@@ -85,20 +85,19 @@ class Client implements ConsentClient {
         const points = await attempt.wait(prompts.keypad(next.type, prompt, signal));
         check();
         if (!points) throw new Stop('cancelled');
-        next = await reply({ type: 'clicks', clicks: points.map(({ x, y }) => ({ x, y })) });
+        next = await reply({ type: 'clicks', clicks: points.map(({ x, y }) => ({ x, y })) }, legacy);
       }
-      const install = expect(next, 'install');
-      check();
-      data = await openDataKey(access, install.wrappedKey);
-      access.fill(0);
-      await lifetime.install(data);
-      if (!sessionBridge) data.fill(0);
-      const grant = expect(await reply({ type: 'installed' }), 'granted');
+      const grant = expect(next, 'granted');
       attempt.grant(grant.lifetimeMs);
       if (grant.recoveryRemoved) {
         if (!legacy || !migration) throw new Stop('denied');
         await attempt.wait(migration.recoveryRemoved());
       }
+      check();
+      data = await openDataKey(access, grant.wrappedKey);
+      access.fill(0);
+      check();
+      await lifetime.install(data);
       check();
       if (sessionBridge) await lifetime.startBridge(sessionBridge, data);
       const session = lifetime.publish();
