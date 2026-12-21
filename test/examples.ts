@@ -1,13 +1,13 @@
-import type { SafeAccess } from '@techsologic/consent-key-management/client';
-import { createAccessServer, type AccessPolicy } from '@techsologic/consent-key-management/server';
-import { createSafeAccess, readLocalAssertion, type ClientPlugins, type SafeDevice } from '@techsologic/consent-key-management/adapters';
+import type { ConsentClient } from '@techsologic/consent-key-management/client';
+import { createConsentServer, type AccessPolicy } from '@techsologic/consent-key-management/server';
+import { createConsentClient, readLocalAssertion, type ClientPlugins, type Authenticator } from '@techsologic/consent-key-management/adapters';
 
 export function configureClient(plugins: ClientPlugins) {
-  return createSafeAccess(plugins);
+  return createConsentClient(plugins);
 }
 
-export async function useSafe(access: SafeAccess) {
-  const result = await access.open();
+export async function useSession(client: ConsentClient) {
+  const result = await client.open();
   if (!result.ok) return result.reason;
   try {
     // Use result.session with the other components here.
@@ -18,15 +18,15 @@ export async function useSafe(access: SafeAccess) {
 }
 
 export function configureServer(policy: AccessPolicy) {
-  return createAccessServer({
-    policy, relyingPartyId: 'safe.example', allowedOrigins: ['https://safe.example']
+  return createConsentServer({
+    policy, relyingPartyId: 'app.example', allowedOrigins: ['https://app.example']
   });
 }
 
 // A browser WebAuthn wrapper or native bridge returns its provider response locally.
-export function devicePlugin(
+export function authenticatorPlugin(
   prompt: (options: Readonly<Record<string, unknown>>, signal: AbortSignal) => Promise<unknown>
-): SafeDevice {
+): Authenticator {
   return {
     async authenticate(challenge, signal) {
       const response = await prompt(challenge.options, signal);
@@ -34,4 +34,13 @@ export function devicePlugin(
       return readLocalAssertion(challenge, response);
     }
   };
+}
+
+// The same composition works with any trusted service and no worker or legacy data.
+export function createEditorClient(
+  connect: ClientPlugins['connect'],
+  authenticator: Authenticator,
+  prompts: ClientPlugins['prompts']
+): ConsentClient {
+  return createConsentClient({ connect, authenticator, prompts, sessionBridge: null });
 }

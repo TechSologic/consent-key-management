@@ -9,9 +9,29 @@ worker `a722dff` and Federated Node `ca6a2ae`, plus the accompanying callback
 refactor and tests. Paths below are relative to each checkout. These source
 references do not identify the builds deployed to users.
 
+## UnoLock adapter mapping
+
+The proposed package uses one contract for both hosts. A verified credential identifies the
+account. Confirm that the local credential belongs to the same identity
+before releasing or installing account keys. If the binding is missing or
+inconsistent, stop. Neither the application nor a plugin selects a deployment
+mode. The host owns routing, persistence and supplemental policy checks.
+
+The existing GetSafeAccessID callback is a legacy transport detail. Keep
+any required translation inside the corresponding legacy host integration.
+The new package has one identity-binding step for both hosts. Before switching,
+run identical fixtures on both services and compare decisions, prompts, key
+installation and session teardown. Require identical outcomes for equivalent
+policy and state.
+
+The UnoLock session bridge translates `dataKey`, `channelKey` and the optional
+`deviceCache` flag to `ClientDataMasterKey`, `RAWSessionKey` and
+`deviceArchiveCache`. Preserve absent fields and the existing key objects.
+This mapping is local to the worker. Never send these values to the service.
+
 ## One application operation
 
-`SafeAccess.open()` covers registered-device online access. The application
+`ConsentClient.open()` covers registered-device online access. The application
 receives a session only after final authorization and required worker readiness.
 Enrollment, recovery, agent access, staging and Protected Space approvals retain
 their own flows. Three-party consent describes owner intent, device participation
@@ -19,9 +39,9 @@ and server policy. It does not imply a fixed number of prompts or key shares.
 
 | Stage | Current source | Design requirement |
 | --- | --- | --- |
-| Start | Both clients, `src/app/services/authz.service.ts` — `start`, `doKeyPQExchange`, `reply` | Capture deployment, trust key and service binding before starting. Keep version headers, credential scope, callback state and nonce matching in the transport and codec. |
+| Start | Both clients, `src/app/services/authz.service.ts` — `start`, `doKeyPQExchange`, `reply` | Capture trust key and service binding before starting. Keep version headers, credential scope, callback state and nonce matching in the transport and codec. |
 | Device | `src/app/components/auth/services/auth-webauthn-orchestration.service.ts` — `getAuthenticatorData`, and `auth-webauthn-flow.service.ts` | The device plugin handles native and browser differences. Keep the handle local, open the credential locally, and send only the expected assertion. Preserve the paired device path. |
-| Access identity | Managed `lib/Flow/flows.ts` and `modules/getSafeAccessIDModule.ts` under that directory. Node `src/authz/authzFlowHandler.ts` and `webAuthnModule.ts` | Managed uses GetSafeAccessID after WebAuthnData. Node binds the credential to access server-side and proceeds to DecodeKey. In the clients see `AuthzComponent.handleWebAuthnData` and `handleGetSafeAccessID`. Keep the two sequences distinct. |
+| Access identity | Managed `lib/Flow/flows.ts` and `modules/getSafeAccessIDModule.ts` under that directory. Node `src/authz/authzFlowHandler.ts` and `webAuthnModule.ts` | Managed uses GetSafeAccessID after WebAuthnData. Node binds the credential to access server-side and proceeds to DecodeKey. In the clients see `AuthzComponent.handleWebAuthnData` and `handleGetSafeAccessID`. Map both to the same verified credential binding in the proposed interface. |
 | Metadata | `src/app/components/auth/authz.component.ts` — `handleDecodeKey`, `src/app/services/legacy-metadata-migration-guard.service.ts` | Consume the armed phase once. For an unprefixed wrapper require advertised M2 support, explicit confirmation, the same live access and a consistent pinned wrapper. Reject an unknown prefix. No silent rewrap on read. |
 | Owner intent | Managed `lib/Flow/modules/authzModule.ts`, node `src/authz/authzModule.ts`, client `handleGetPinOrCaptcha` | Follow configured policy. A PIN step can be absent. If a pad is requested, pass its image and optional code image. Null cancels without a reply. Submitted positions retain their original coordinates. |
 | Key installation | Each service's `clientDataKeyModule.ts`, client `handleClientDataKey`, `AuthzService.unwrapAndSetClientDataKey` and `src/app/lib/safeCrypto.ts` | The wrapped client data key is intermediate. Preserve the existing ERROR reply on installation failure. Retain host handling for incomplete access and invitation state. No session escapes at this point. |
@@ -65,7 +85,7 @@ the existing flow until each adapter has a tested contract.
 ## Validation and remaining work
 
 The managed client's `design/security-packages/components/consent.contract.ts`
-compiles against both applications. It checks the worker payload in both
+compiles against both applications. It checks the local worker mapping in both
 directions, worker methods, the migration guard and the keypad result type.
 The package tests check examples and prohibited calls. These checks establish
 type compatibility only.

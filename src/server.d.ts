@@ -8,13 +8,13 @@ export type ServerResponse =
   | { readonly status: 'continue' | 'authorized'; readonly bytes: Uint8Array }
   | { readonly status: 'denied'; readonly bytes: Uint8Array };
 
-export interface AccessServer {
+export interface ConsentServer {
   start(channelId: string): Promise<ServerResponse>;
   handle(request: ServerRequest): Promise<ServerResponse>;
 }
 
 /**
- * A pending update bound to the original Safe, access, wrapper and policy snapshot.
+ * A pending update bound to the original account, credential, wrapper and policy snapshot.
  * Created by the host only after final checks. No generic record replacement.
  */
 export interface PendingKeyUpdate {
@@ -31,9 +31,9 @@ export interface AccessPolicy {
   >;
 }
 
-export interface AccessServerOptions {
+export interface ConsentServerOptions {
   readonly policy: AccessPolicy;
   readonly relyingPartyId: string;
   readonly allowedOrigins: readonly string[];
 }
-export declare function createAccessServer(options: AccessServerOptions): AccessServer;
+export declare function createConsentServer(options: ConsentServerOptions): ConsentServer;

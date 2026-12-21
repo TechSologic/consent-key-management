@@ -1,15 +1,15 @@
-/** Normal online Safe access. Supplied by the application at startup. */
-export interface SafeAccess {
+/** Online access to a protected resource. Supplied by the application at startup. */
+export interface ConsentClient {
   /** One active attempt. Expected failures and cancellation resolve to a result. */
-  open(signal?: AbortSignal): Promise<OpenResult>;
+  open(signal?: AbortSignal): Promise<ConsentResult>;
 }
 
-export type OpenResult =
-  | { readonly ok: true; readonly session: SafeSession }
+export type ConsentResult =
+  | { readonly ok: true; readonly session: ConsentSession }
   | { readonly ok: false; readonly reason: 'cancelled' | 'denied' | 'expired' | 'unavailable' };
 
 declare const liveSession: unique symbol;
-export interface SafeSession {
+export interface ConsentSession {
   readonly [liveSession]: true;
   /** Aborted on close, expiry, replacement or revocation. */
   readonly closed: AbortSignal;

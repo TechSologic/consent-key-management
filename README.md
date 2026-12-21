@@ -2,17 +2,40 @@
 
 `@techsologic/consent-key-management` is a private, type-only design draft. No runtime implementation or published release is provided.
 
+## One package for every host
+
+Use the same version of `@techsologic/consent-key-management` for the managed
+and self-hosted clients and servers. These are subpath exports of one tarball.
+
+| Import suffix | Purpose |
+| --- | --- |
+| `/client` | ConsentClient, ConsentSession and ConsentResult |
+| `/adapters` | createConsentClient and trusted client plugins |
+| `/server` | createConsentServer, ConsentServer and service policy |
+
+Keep the server entry point free of browser dependencies. Client imports must
+never include a server implementation. No platform-specific package builds.
+
+## Future CLI client
+
+The planned Python client for agent-mcp will share the protocol contract.
+Keep serialized messages independent of TypeScript classes, browser APIs and
+npm. Before implementing that client, document the agent flow separately and
+supply language-neutral synthetic fixtures for encoding, decoding and expected
+outcomes. A CLI must follow its own authorization policy. The current draft
+covers registered-device access only.
+
 ## Application interface
 
-The application receives a configured [SafeAccess](src/client.d.ts) object.
-Opening a Safe requires no knowledge of the platform, transport or key formats.
+The application receives a configured [ConsentClient](src/client.d.ts) object.
+Opening a session requires no knowledge of the platform, transport or key formats.
 
 ```ts
-const result = await access.open();
+const result = await client.open();
 if (!result.ok) return showOutcome(result.reason);
 
 try {
-  await useSafe(result.session);
+  await useSession(result.session);
 } finally {
   result.session.close();
 }
@@ -25,7 +48,7 @@ ends local authority. The closed signal also covers expiry and replacement.
 
 ## Integration
 
-Configure [client plugins](src/adapters.d.ts) once with `createSafeAccess`.
+Configure [client plugins](src/adapters.d.ts) once with `createConsentClient`.
 Each attempt gets a fresh connection. Only trusted platform integration code
 handles device responses, migration guard storage and worker bootstrap.
 The [server boundary](src/server.d.ts) keeps the existing authorization flow
@@ -38,7 +61,23 @@ See [examples](test/examples.ts) and [compile-time checks](test/boundaries.ts).
 Run `npm ci --ignore-scripts` and `npm test` in this repository. The server
 declarations also compile without browser types.
 
-## Data compatibility
+## Using the library in another application
+
+Supply a transport, authenticator, prompts and any local session
+bridge at configuration time. For example, a document editor can use
+`client.open()` and close the session when the user closes the document.
+Only the host knows which application resource the session belongs to.
+
+Every service runs the same consent flow. The verified credential must bind
+to the same account before a key can be released. The host configures the
+trusted endpoint and policy, with no deployment or identity-mode flag.
+Applications without legacy keys can omit the migration plugin. A required
+upgrade without that plugin stops access. Applications without a separate
+runtime use `sessionBridge: null`. A bridge receives only local session material.
+Product-specific field names belong in the adapter. See the
+[UnoLock integration review](IMPLEMENTATION.md) for one concrete mapping.
+
+## UnoLock data compatibility
 
 | Data | Preserve | Reference |
 | --- | --- | --- |
