@@ -1,5 +1,5 @@
 import type { ConsentClient } from '@techsologic/consent-key-management/client';
-import { createConsentServer, type AccessPolicy } from '@techsologic/consent-key-management/server';
+import { createConsentServer, type ConsentServerOptions } from '@techsologic/consent-key-management/server';
 import { createConsentClient, readLocalAssertion, type ClientPlugins, type Authenticator } from '@techsologic/consent-key-management/adapters';
 
 export function configureClient(plugins: ClientPlugins) {
@@ -17,9 +17,9 @@ export async function useSession(client: ConsentClient) {
   }
 }
 
-export function configureServer(policy: AccessPolicy) {
+export function configureServer(plugins: Omit<ConsentServerOptions, "relyingPartyId" | "allowedOrigins">) {
   return createConsentServer({
-    policy, relyingPartyId: 'app.example', allowedOrigins: ['https://app.example']
+    ...plugins, relyingPartyId: 'app.example', allowedOrigins: ['https://app.example']
   });
 }
 

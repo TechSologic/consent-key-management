@@ -1,7 +1,7 @@
 # Normal Safe access • implementation review
 
 **Decision:** keep the application API small and extract behind the existing
-hosts. The draft is ready for adapter prototyping. Switching production access
+hosts. The standalone implementation is ready for adapter prototyping. Switching production access
 requires the compatibility evidence below.
 
 Reviewed managed client `e53d02f8`, managed safe-server `3d987757`, standalone
@@ -50,7 +50,7 @@ and server policy. It does not imply a fixed number of prompts or key shares.
 
 ## Changes to the proposed contracts
 
-The [client interface](src/client.d.ts) exposes four expected failure outcomes.
+The [client interface](src/client.ts) exposes four expected failure outcomes.
 Cancellation is a user action, denial is a service decision, expiry requires
 fresh access, and unavailability covers a missing dependency or an unusable
 response. Platform UI retains actionable guidance, including the existing
@@ -58,13 +58,13 @@ legacy update and recovery removal notices. Preserve exact internal reasons
 for the existing host's decision logic. Do not return exceptions or callback
 payloads to application code.
 
-The [worker plugin](src/adapters.d.ts) is privileged. Only the trusted local
+The [worker plugin](src/adapters.ts) is privileged. Only the trusted local
 bridge receives transient key material. Its existing byte and native key
 variants must stay separate. Never route this payload to the API transport.
 Ordinary app code receives no key export method.
 
 A generic record save cannot represent the existing metadata migration.
-The [server contract](src/server.d.ts) models a pending update that owns its
+The [server contract](src/server.ts) models a pending update that owns its
 original binding. The existing service transaction remains authoritative.
 
 | Final host decision for normal device access | Required behavior |
@@ -75,12 +75,7 @@ original binding. The existing service transaction remains authoritative.
 | Recovery configured, eligible administrator | Replace the wrapper and remove affected recovery configuration atomically. Preserve the existing recovery removal notice through `auth-outcome.service.ts`. |
 | Original binding changed or transaction failed | Stop access. Never retry the commit against a different record. |
 
-The proposed channel ID is an in-process reference. Keep the existing authenticated
-state, challenge consumption and persistence in the host. The draft introduces
-no new channel database or wire fields. The server factory is a design sketch.
-Its policy interface alone cannot implement credential lookup, enrollment,
-challenge storage, key release or token issuance. Keep those operations in
-the existing flow until each adapter has a tested contract.
+The host derives channel identity and supplies credential, access, session and policy plugins. The standalone [protocol](PROTOCOL.md) implements one-use callback state and an explicit PIN step. It starts the bridge after final authorization. The production mappings above also need paired devices, optional prompts, CAPTCHA, early worker bootstrap, host error callbacks and token issuance. Existing services retain those responsibilities until integration testing is complete.
 
 ## Validation and remaining work
 
@@ -90,7 +85,9 @@ directions, worker methods, the migration guard and the keypad result type.
 The package tests check examples and prohibited calls. These checks establish
 type compatibility only.
 
-The review ran the following existing implementations with synthetic data.
+Standalone runtime tests use the fixed managed synthetic samples, a simulated device and an in-process server. Both existing client source trees independently read a package-generated M2 replacement using their SafeCrypto readers. This establishes compatibility for those samples only.
+
+The following counts come from the earlier host source review. They are separate from the standalone tests.
 
 | Target | Checks | Passed |
 | --- | --- | ---: |

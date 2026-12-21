@@ -1,3 +1,6 @@
+import type { KeyManager } from "./keys.js";
+export type { KeyManager, KeyResult } from "./keys.js";
+
 /** Online access to a protected resource. Supplied by the application at startup. */
 export interface ConsentClient {
   /** One active attempt. Expected failures and cancellation resolve to a result. */
@@ -11,6 +14,7 @@ export type ConsentResult =
 declare const liveSession: unique symbol;
 export interface ConsentSession {
   readonly [liveSession]: true;
+  readonly keys: KeyManager;
   /** Aborted on close, expiry, replacement or revocation. */
   readonly closed: AbortSignal;
   /** Idempotent. Local access ends synchronously, even when offline. */

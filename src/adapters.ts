@@ -1,4 +1,3 @@
-import type { ConsentClient } from './client.js';
 
 /** Trusted client integration only. The application wires these once. */
 declare const request: unique symbol;
@@ -12,7 +11,9 @@ export interface ConsentRequest {
 export interface ConsentTransport {
   /** Fixed, trusted service binding. Never chosen from a server reply. */
   readonly serviceId: string;
-  readonly validationKey: string;
+  readonly relyingPartyId: string;
+  readonly channelKey?: CryptoKey;
+  readonly revoked?: AbortSignal;
   /** Start normal access on a fresh channel. */
   start(signal: AbortSignal): Promise<Uint8Array>;
   exchange(message: ConsentRequest, signal: AbortSignal): Promise<Uint8Array>;
@@ -31,8 +32,6 @@ export interface LocalAssertion {
 export interface Authenticator {
   authenticate(challenge: LocalChallenge, signal: AbortSignal): Promise<LocalAssertion | null>;
 }
-/** Adapter helper. Validate the provider response and retain device-only fields locally. */
-export declare function readLocalAssertion(challenge: LocalChallenge, providerResponse: unknown): LocalAssertion;
 
 export interface KeypadPrompt {
   readonly image: string;
@@ -77,4 +76,4 @@ export interface ClientPlugins {
   /** Null only when the platform has no separate session runtime. A failed bridge is an error. */
   readonly sessionBridge: SessionBridge | null;
 }
-export declare function createConsentClient(plugins: ClientPlugins): ConsentClient;
+export { createConsentClient, readLocalAssertion } from './runtime.js';

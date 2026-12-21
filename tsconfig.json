@@ -1,11 +1,12 @@
 {
   "compilerOptions": {
     "strict": true,
+    "skipLibCheck": true,
     "noEmit": true,
     "exactOptionalPropertyTypes": true,
     "target": "ES2022",
     "module": "NodeNext",
-    "types": [],
+    "types": ["node"],
     "lib": [
       "ES2022",
       "DOM"

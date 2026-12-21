@@ -1,0 +1,92 @@
+import './browser.mjs';
+import { createConsentClient, readLocalAssertion } from '@techsologic/consent-key-management/adapters';
+import { createConsentServer } from '@techsologic/consent-key-management/server';
+import samples from '../test/fixtures/synthetic-formats.json' with { type: 'json' };
+
+// Simulation only. No real WebAuthn verifier, keypad, durable store or network.
+export function fixture({ legacy = false, sessionMs = 60000 } = {}) {
+  const pending = new Map();
+  const requests = [];
+  const events = [];
+  const revoked = new AbortController();
+  const rp = 'app.example';
+  const origin = 'https://' + rp;
+  const record = {
+    account: 'synthetic', credentialId: 'fixture-device', revision: '1',
+    wrapper: legacy ? samples.oldMetadata : samples.metadata, supportsMigration: true,
+    async checkMetadata(value) { return value === 'synthetic server metadata'; },
+    async issuePad() { return { id: 'demo-pad', image: 'demo-image' }; },
+    async checkPad(id, points) {
+      return id === 'demo-pad' && points.length === 1 && points[0].x === 5 && points[0].y === 7;
+    },
+    async releaseWrappedKey() { events.push('release'); return samples.clientData; },
+  };
+  const credentials = {
+    async verify(proof, expected) {
+      if (proof.id !== record.credentialId || proof.clientDataJSON !== expected.challenge ||
+          proof.signature !== 'simulated' || proof.authenticatorData !== 'demo' ||
+          expected.relyingPartyId !== rp || !expected.allowedOrigins.includes(origin)) return null;
+      return { account: record.account, credential: legacy ? samples.oldCredential : samples.credential };
+    },
+  };
+  const policy = {
+    async finalize(channel, binding, replacement) {
+      events.push('finalize');
+      const current = () => binding.revision === record.revision && binding.account === record.account
+        && binding.credentialId === record.credentialId;
+      if (!current()) return { allowed: false };
+      return { allowed: true, update: replacement ? {
+        async commit() {
+          if (!current()) return 'conflict';
+          record.wrapper = replacement;
+          record.revision = String(Number(record.revision) + 1);
+          events.push('commit');
+          return 'updated';
+        },
+      } : null };
+    },
+  };
+  const sessions = {
+    async put(channel, step, state) { pending.set(channel + '/' + step, state); },
+    async take(channel, step) {
+      const key = channel + '/' + step;
+      const state = pending.get(key);
+      pending.delete(key);
+      return state ?? null;
+    },
+  };
+  const server = createConsentServer({
+    credentials, access: { async load() { return record; } }, policy, sessions,
+    relyingPartyId: rp, allowedOrigins: [origin], sessionMs,
+  });
+  let sequence = 0;
+  const plugins = {
+    async connect() {
+      const channelId = String(++sequence);
+      return {
+        serviceId: origin, relyingPartyId: rp, revoked: revoked.signal,
+        async start() { return (await server.start(channelId)).bytes; },
+        async exchange({ bytes }) {
+          requests.push(JSON.parse(new TextDecoder().decode(bytes)));
+          return (await server.handle({ channelId, bytes })).bytes;
+        },
+        close() {
+          events.push('close');
+          for (const key of pending.keys()) if (key.startsWith(channelId + '/')) pending.delete(key);
+        },
+      };
+    },
+    authenticator: {
+      async authenticate(challenge) {
+        return readLocalAssertion(challenge, { id: record.credentialId, response: {
+          userHandle: legacy ? samples.oldHandle : samples.handle,
+          clientDataJSON: challenge.options.challenge, authenticatorData: 'demo', signature: 'simulated',
+        } });
+      },
+    },
+    prompts: { async keypad() { return [{ x: 5, y: 7 }]; } },
+    sessionBridge: null,
+  };
+  return { client: createConsentClient(plugins), plugins, server, record, credentials, policy,
+    pending, events, requests, revoked };
+}
