@@ -2,29 +2,41 @@
 
 `@techsologic/consent-key-management` is a private, type-only design draft. No runtime implementation or published release is provided.
 
-Open a Safe with the existing owner, device and service checks. Return a session only after authorization and content key initialization. Keep credential material local. Close the session to invalidate pending work and retire the worker channel.
+## Application interface
 
-Use [client](src/client.d.ts) for normal access. Use [adapters](src/adapters.d.ts) for the local credential provider and transport. The [server](src/server.d.ts) entry point has no browser dependencies. Channel and state identifiers are internal views of existing service state. Do not introduce new wire fields or persisted layouts.
+The application receives a configured [SafeAccess](src/client.d.ts) object.
+Opening a Safe requires no knowledge of the platform, transport or key formats.
 
-## Try the interface
+```ts
+const result = await access.open();
+if (!result.ok) return showOutcome(result.reason);
 
-Read the [examples](test/examples.ts) and [compile-time boundary checks](test/boundaries.ts).
-Use the pinned TypeScript development dependency to check this repository independently.
-
-```sh
-npm ci --ignore-scripts
-npm test
+try {
+  await useSafe(result.session);
+} finally {
+  result.session.close();
+}
 ```
 
-## Object responsibilities
+Pass an optional abort signal to cancel opening. Cancellation, denial, expiry
+and unavailability are ordinary outcomes. Report unexpected defects separately
+without including secrets. Closing a session is idempotent and immediately
+ends local authority. The closed signal also covers expiry and replacement.
 
-The caller owns the lifetime of a Safe session. Each loaded server access record binds its own identity and expected revision. Call `record.commit(nextState)` once. The storage plugin performs the existing atomic comparison. On conflict, discard the result and stop the attempt.
+## Integration
 
-## Platform plugins
+Configure [client plugins](src/adapters.d.ts) once with `createSafeAccess`.
+Each attempt gets a fresh connection. Only trusted platform integration code
+handles device responses, migration guard storage and worker bootstrap.
+The [server boundary](src/server.d.ts) keeps the existing authorization flow
+and database transaction in the host. The [implementation review](IMPLEMENTATION.md)
+maps these responsibilities to managed and node sources, including open work.
 
-Pass a fresh `ClientPlugins` object to `openSafe` for each attempt. Supply a browser or native `SafeDevice`, a service-bound `SafeConnection` and the relevant prompts. Handle provider results locally via `readLocalAssertion`. Only the package encoder builds an outbound callback. Never forward the WebAuthn user handle. Cancel outstanding work on abort and close the connection on teardown.
+## Check the draft
 
-On the service, supply `ServerPlugins` to `createAccessServer` with trusted origin configuration. Storage plugins preserve the deployed atomic operations and data representation. Additional policy can veto an attempt. Verification, release decisions and key formats remain in the package. No global registration or runtime plugin discovery.
+See [examples](test/examples.ts) and [compile-time checks](test/boundaries.ts).
+Run `npm ci --ignore-scripts` and `npm test` in this repository. The server
+declarations also compile without browser types.
 
 ## Data compatibility
 

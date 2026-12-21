@@ -1,0 +1,95 @@
+# Normal Safe access • implementation review
+
+**Decision:** keep the application API small and extract behind the existing
+hosts. The draft is ready for adapter prototyping. Switching production access
+requires the compatibility evidence below.
+
+Reviewed managed client `e53d02f8`, managed safe-server `3d987757`, standalone
+worker `a722dff` and Federated Node `ca6a2ae`, plus the accompanying callback
+refactor and tests. Paths below are relative to each checkout. These source
+references do not identify the builds deployed to users.
+
+## One application operation
+
+`SafeAccess.open()` covers registered-device online access. The application
+receives a session only after final authorization and required worker readiness.
+Enrollment, recovery, agent access, staging and Protected Space approvals retain
+their own flows. Three-party consent describes owner intent, device participation
+and server policy. It does not imply a fixed number of prompts or key shares.
+
+| Stage | Current source | Design requirement |
+| --- | --- | --- |
+| Start | Both clients, `src/app/services/authz.service.ts` — `start`, `doKeyPQExchange`, `reply` | Capture deployment, trust key and service binding before starting. Keep version headers, credential scope, callback state and nonce matching in the transport and codec. |
+| Device | `src/app/components/auth/services/auth-webauthn-orchestration.service.ts` — `getAuthenticatorData`, and `auth-webauthn-flow.service.ts` | The device plugin handles native and browser differences. Keep the handle local, open the credential locally, and send only the expected assertion. Preserve the paired device path. |
+| Access identity | Managed `lib/Flow/flows.ts` and `modules/getSafeAccessIDModule.ts` under that directory. Node `src/authz/authzFlowHandler.ts` and `webAuthnModule.ts` | Managed uses GetSafeAccessID after WebAuthnData. Node binds the credential to access server-side and proceeds to DecodeKey. In the clients see `AuthzComponent.handleWebAuthnData` and `handleGetSafeAccessID`. Keep the two sequences distinct. |
+| Metadata | `src/app/components/auth/authz.component.ts` — `handleDecodeKey`, `src/app/services/legacy-metadata-migration-guard.service.ts` | Consume the armed phase once. For an unprefixed wrapper require advertised M2 support, explicit confirmation, the same live access and a consistent pinned wrapper. Reject an unknown prefix. No silent rewrap on read. |
+| Owner intent | Managed `lib/Flow/modules/authzModule.ts`, node `src/authz/authzModule.ts`, client `handleGetPinOrCaptcha` | Follow configured policy. A PIN step can be absent. If a pad is requested, pass its image and optional code image. Null cancels without a reply. Submitted positions retain their original coordinates. |
+| Key installation | Each service's `clientDataKeyModule.ts`, client `handleClientDataKey`, `AuthzService.unwrapAndSetClientDataKey` and `src/app/lib/safeCrypto.ts` | The wrapped client data key is intermediate. Preserve the existing ERROR reply on installation failure. Retain host handling for incomplete access and invitation state. No session escapes at this point. |
+| Final authority | Managed `lib/Flow/authzFlowHandler.ts` — `flowSucceeded`, node `src/authz/authzFlowHandler.ts` — final checks and `commitServerMetadataWrapperMigration` | Managed performs additional deployment checks after key processing. Keep all host checks in order. A policy veto, changed access or failed commit must never result in a session. |
+| Worker and handoff | Client `AuthzComponent.setAuthorized`, `ensureServiceWorkerSessionReady`, `src/app/services/service-worker-session.service.ts`. Workers `src/driver.ts`, `src/nativeDriver.ts`, `src/lib/locksafeStreams.ts` | Preserve early bootstrap with key recovery disabled, final readiness and existing restart rules. Bind registration to the current session and route. A failed worker cannot be treated as an unsupported platform. Close the attempt's worker channel and invalidate late work on teardown. |
+
+## Changes to the proposed contracts
+
+The [client interface](src/client.d.ts) exposes four expected failure outcomes.
+Cancellation is a user action, denial is a service decision, expiry requires
+fresh access, and unavailability covers a missing dependency or an unusable
+response. Platform UI retains actionable guidance, including the existing
+legacy update and recovery removal notices. Preserve exact internal reasons
+for the existing host's decision logic. Do not return exceptions or callback
+payloads to application code.
+
+The [worker plugin](src/adapters.d.ts) is privileged. Only the trusted local
+bridge receives transient key material. Its existing byte and native key
+variants must stay separate. Never route this payload to the API transport.
+Ordinary app code receives no key export method.
+
+A generic record save cannot represent the existing metadata migration.
+The [server contract](src/server.d.ts) models a pending update that owns its
+original binding. The existing service transaction remains authoritative.
+
+| Final host decision for normal device access | Required behavior |
+| --- | --- |
+| No staged update | Finish ordinary authorization without migration. |
+| Staged update, no recovery configuration | Conditionally replace the original wrapper. |
+| Recovery configured, insufficient administrative authority | Defer the update and preserve the original wrapper and recovery configuration. |
+| Recovery configured, eligible administrator | Replace the wrapper and remove affected recovery configuration atomically. Preserve the existing recovery removal notice through `auth-outcome.service.ts`. |
+| Original binding changed or transaction failed | Stop access. Never retry the commit against a different record. |
+
+The proposed channel ID is an in-process reference. Keep the existing authenticated
+state, challenge consumption and persistence in the host. The draft introduces
+no new channel database or wire fields. The server factory is a design sketch.
+Its policy interface alone cannot implement credential lookup, enrollment,
+challenge storage, key release or token issuance. Keep those operations in
+the existing flow until each adapter has a tested contract.
+
+## Validation and remaining work
+
+The managed client's `design/security-packages/components/consent.contract.ts`
+compiles against both applications. It checks the worker payload in both
+directions, worker methods, the migration guard and the keypad result type.
+The package tests check examples and prohibited calls. These checks establish
+type compatibility only.
+
+The review ran the following existing implementations with synthetic data.
+
+| Target | Checks | Passed |
+| --- | --- | ---: |
+| Managed client | Access, callback format, migration, bootstrap and worker session suites | 248 |
+| Bundled node client | Corresponding client suites | 224 |
+| Managed server | WebAuthn, authorization, access ID, client data key, migration and challenge processing with local DynamoDB | 70 |
+| Node service | WebAuthn, migration, device credential, keypad, challenge and callback suites | 58 |
+| Standalone and bundled workers | Keyring lifetime, router lifetime and crypto | 32 + 41 |
+| Managed design fixtures | Fixed synthetic wrapper and handle samples plus callback serialization | 11 |
+
+Both development clients built successfully. The two client callback writers
+now reuse the existing bootstrap classifier. The incoming terminal FAILED case
+remains separate. The managed authorization fixture now uses the configured
+local test database port. No production schema or key format changed.
+
+Before adoption, compare independent old and new readers and writers with
+supported release fixtures. Include a real browser passkey, paired native
+device, worker replacement, cancellation during prompts and a denied final
+step after key installation. Check administrator and deferred updates with
+synthetic recovery settings. Verify that a committed recovery change remains
+visible even if client handoff fails. Reopen edited Safes on the previous
+supported release. These runtime checks are outstanding. No live Safe was used.

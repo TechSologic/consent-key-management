@@ -13,35 +13,26 @@ export interface AccessServer {
   handle(request: ServerRequest): Promise<ServerResponse>;
 }
 
-/** In-process views only. Adapters retain existing storage formats and transaction rules. */
-export interface AccessRecord {
-  /** Detached bytes. Only commit may persist changes. */
-  readonly state: Uint8Array;
-  /** Once only. Compare the identity and revision captured at load atomically. */
-  commit(nextState: Uint8Array): Promise<boolean>;
-}
-export interface AccessStore {
-  load(accessId: string): Promise<AccessRecord | null>;
-}
-export interface ChannelStore {
-  /** Reserve a fresh step. Never reuse a consumed step ID. Expiry is Unix milliseconds. */
-  create(channelId: string, stepId: string, state: Uint8Array, expiresAt: number): Promise<boolean>;
-  /** Atomically consume the current step. Missing, expired or consumed steps return null. */
-  consume(channelId: string, stepId: string): Promise<Uint8Array | null>;
-}
-export interface AccessPolicy {
-  /** Deployment restrictions can veto access. They cannot grant it. */
-  check(accessId: string, channelId: string): Promise<'continue' | 'deny'>;
-}
-/** Deployment plugins implement persistence and additional access restrictions. */
-export interface ServerPlugins {
-  readonly store: AccessStore;
-  readonly policy: AccessPolicy;
-  /** Deployment's existing channel and challenge state, including single-use consumption. */
-  readonly channels: ChannelStore;
+/**
+ * A pending update bound to the original Safe, access, wrapper and policy snapshot.
+ * Created by the host only after final checks. No generic record replacement.
+ */
+export interface PendingKeyUpdate {
+  /** Commit once, checking the original binding atomically. A conflict denies access. */
+  commit(): Promise<'updated' | 'recovery-removed' | 'deferred' | 'conflict'>;
 }
 
-export interface AccessServerOptions extends ServerPlugins {
+/** Keep the host's existing authenticated flow state and persistence boundary. */
+export interface AccessPolicy {
+  /** Existing deployment checks still run after the key callback. */
+  finalize(channelId: string): Promise<
+    | { readonly allowed: false }
+    | { readonly allowed: true; readonly update: PendingKeyUpdate | null }
+  >;
+}
+
+export interface AccessServerOptions {
+  readonly policy: AccessPolicy;
   readonly relyingPartyId: string;
   readonly allowedOrigins: readonly string[];
 }
