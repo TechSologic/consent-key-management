@@ -16,6 +16,10 @@ npm ci --ignore-scripts
 npm test
 ```
 
+## Object responsibilities
+
+The caller owns the lifetime of a Safe session. Each loaded server access record binds its own identity and expected revision. Call `record.commit(nextState)` once. The storage plugin performs the existing atomic comparison. On conflict, discard the result and stop the attempt.
+
 ## Platform plugins
 
 Pass a fresh `ClientPlugins` object to `openSafe` for each attempt. Supply a browser or native `SafeDevice`, a service-bound `SafeConnection` and the relevant prompts. Handle provider results locally via `readLocalAssertion`. Only the package encoder builds an outbound callback. Never forward the WebAuthn user handle. Cancel outstanding work on abort and close the connection on teardown.

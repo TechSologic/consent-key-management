@@ -15,3 +15,7 @@ openSafe({ connection, device: { authenticate: async () => null }, requestPin: a
 
 // @ts-expect-error Provider objects must pass through the local assertion reader.
 const rawDevice: SafeDevice = { authenticate: async () => ({ response: {} }) };
+
+declare const record: import('@techsologic/consent-key-management/server').AccessRecord;
+// @ts-expect-error The loaded record owns its identity and revision.
+record.commit('another-access', 'other-revision', new Uint8Array());

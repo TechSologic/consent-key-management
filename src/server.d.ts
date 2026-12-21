@@ -15,13 +15,13 @@ export interface AccessServer {
 
 /** In-process views only. Adapters retain existing storage formats and transaction rules. */
 export interface AccessRecord {
-  readonly revision: string;
+  /** Detached bytes. Only commit may persist changes. */
   readonly state: Uint8Array;
+  /** Once only. Compare the identity and revision captured at load atomically. */
+  commit(nextState: Uint8Array): Promise<boolean>;
 }
 export interface AccessStore {
   load(accessId: string): Promise<AccessRecord | null>;
-  /** Atomically check revision and consume the step. A conflict ends this request. */
-  commit(accessId: string, expectedRevision: string, nextState: Uint8Array): Promise<boolean>;
 }
 export interface ChannelStore {
   /** Reserve a fresh step. Never reuse a consumed step ID. Expiry is Unix milliseconds. */
