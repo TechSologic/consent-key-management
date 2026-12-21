@@ -1,6 +1,23 @@
 # Registered-device consent v1
 
-This is a standalone application protocol for a client and service that have already established a confidential, authenticated channel. Frames contain sensitive metadata. Never log them or send them over a bare socket. The demo passes bytes in process. The host owns service trust, channel setup, replay protection at the transport layer, rate limits, credential verification and session persistence. Both deployments use the same messages.
+This is a standalone application protocol for a client and service that have already established a confidential, authenticated channel. Frames contain sensitive metadata. Never log them or send them over a bare socket. The demo passes bytes in process. The host owns service trust, channel setup, replay protection at the transport layer, rate limits, credential storage, application policy and session persistence. The package owns WebAuthn verification. Both deployments use the same messages.
+
+## Device enrollment and removal
+
+Enrollment is a separate ceremony. The service derives an account and authorization revision from the authenticated channel. It must never trust an account supplied by the registering device. Use the same encoding and step rules as sign-in.
+
+| Service type | Service fields | Client type | Client fields |
+| --- | --- | --- | --- |
+| enroll | account, challenge, rpId | attest | proof object, credential |
+| registered | none | — | terminal, no session |
+
+The trusted client confirms the relying party and obtains a disposable 32-byte access key for this authorized account. Generate 32 random device bytes locally. Use their unpadded Base64URL representation as the discoverable credential user ID. Request required user verification, resident key required, attestation none and COSE algorithms -7, -8 and -257. The display label comes from trusted local configuration.
+
+The credential field is G2: followed by standard Base64 of a fresh 12-byte IV and AES-256-GCM ciphertext with a 16-byte tag. Use the device bytes as the key. Encode UTF-8 JSON with id equal to the account and pass equal to the standard Base64 access key. Do not include the local user ID in the callback.
+
+The attestation proof contains only id, clientDataJSON and attestationObject as Base64URL strings. Require public-key type and matching id and rawId at the provider boundary. The server verifies registration against its challenge, RP, origins and user verification requirement, checks the resulting credential ID and rechecks enrollment authority. Persist the verified COSE public key, counter, ID, account, RP and opaque credential with an atomic insert conditional on the same grant. A failed or interrupted registration may leave a local authenticator entry. Reconcile with the host before retrying.
+
+Revocation is a trusted service operation outside this exchange. Check the target ID, account and RP against independent authority. Atomically disable the credential and invalidate related sessions. Deliver revocation to connected clients and never reassign a credential ID.
 
 ## Encoding
 
@@ -26,7 +43,7 @@ Terminal frames use step `end`. For example, a successful installation acknowled
 {"v":1,"step":"end","type":"granted","lifetimeMs":300000,"recoveryRemoved":false}
 ```
 
-1. Match the configured relying party before prompting. The proof contains only `id`, `clientDataJSON`, `authenticatorData` and `signature` as provider-encoded strings. A WebAuthn adapter uses Base64URL for binary fields. Challenge bytes are supplied as unpadded Base64URL. Require user verification. The service verifier must check the registered credential, challenge, relying party, allowed origin and applicable device policy. The local user handle stays on the client.
+1. Match the configured relying party before prompting. The proof contains only `id`, `clientDataJSON`, `authenticatorData` and `signature` as provider-encoded strings. A WebAuthn adapter uses Base64URL for binary fields. Challenge bytes are supplied as unpadded Base64URL. Require user verification. The library checks the enabled credential, signed assertion, challenge, relying party, allowed origin and required user verification. Persist the returned signature counter against the original active record before releasing the credential envelope. A storage conflict stops the attempt. Hosts apply additional account policy. The local user handle stays on the client.
 2. Open the credential locally. Match its account with the verified service binding. Open the metadata wrapper locally and return the resulting metadata for service validation. An unprefixed wrapper requires advertised migration support, explicit approval and a persistent, service-scoped consistency guard before opening. Include a fresh M2 replacement only in that case. Never send unwrapped device, access, channel or data keys.
 3. This implementation requires a PIN pad. Return 1 to 128 ordered objects with finite numeric x and y. The service owns the pad mapping. Cancellation closes the channel without submitting input. Additional production prompt variants require integration work.
 4. Import the wrapped data key locally before acknowledging installation. Acknowledgement confers no application authority. The host must check current account, credential, revision and authorization before granting. A pending update must conditionally commit against that exact binding. A deferred update preserves the old wrapper and recovery configuration. A conflict denies access. Report committed recovery removal even if local startup subsequently fails.

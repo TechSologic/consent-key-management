@@ -1,4 +1,9 @@
 // Internal application messages. The host provides a confidential authenticated channel.
+export interface Attestation {
+  readonly id: string;
+  readonly clientDataJSON: string;
+  readonly attestationObject: string;
+}
 export interface Proof {
   readonly id: string;
   readonly clientDataJSON: string;
@@ -7,6 +12,8 @@ export interface Proof {
 }
 export interface Click { readonly x: number; readonly y: number }
 export type Response =
+  | { type: 'enroll'; account: string; challenge: string; rpId: string }
+  | { type: 'registered' }
   | { type: 'device'; challenge: string; rpId: string }
   | { type: 'credential'; credential: string; wrapper: string; migration: boolean }
   | { type: 'pin'; image: string }
@@ -14,6 +21,7 @@ export type Response =
   | { type: 'granted'; lifetimeMs: number; recoveryRemoved: boolean }
   | { type: 'denied' | 'expired' };
 export type Reply =
+  | { type: 'attest'; proof: Attestation; credential: string }
   | { type: 'proof'; proof: Proof }
   | { type: 'identity'; account: string; metadata: string; replacement?: string }
   | { type: 'clicks'; clicks: readonly Click[] }
@@ -55,6 +63,12 @@ export function readReply(bytes: Uint8Array): { step: string; message: Reply } {
   const { step, value: v } = parse(bytes);
   const type = v.type;
   switch (type) {
+    case 'attest': {
+      const p = object(v.proof);
+      return { step, message: { type, credential: field(v.credential), proof: {
+        id: field(p.id), clientDataJSON: field(p.clientDataJSON), attestationObject: field(p.attestationObject),
+      } } };
+    }
     case 'proof': return { step, message: { type, proof: proofOf(object(v.proof).id, v.proof) } };
     case 'identity': return { step, message: { type, account: field(v.account), metadata: field(v.metadata),
       ...(v.replacement === undefined ? {} : { replacement: field(v.replacement) }) } };
@@ -76,6 +90,9 @@ export function readResponse(bytes: Uint8Array): { step: string; message: Respon
   const { step, value: v } = parse(bytes);
   const type = v.type;
   switch (type) {
+    case 'enroll': return { step, message: { type, account: field(v.account),
+      challenge: field(v.challenge), rpId: field(v.rpId) } };
+    case 'registered': return { step, message: { type } };
     case 'device': return { step, message: { type, challenge: field(v.challenge), rpId: field(v.rpId) } };
     case 'credential': return { step, message: { type, credential: field(v.credential),
       wrapper: field(v.wrapper), migration: flag(v.migration) } };

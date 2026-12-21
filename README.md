@@ -1,10 +1,10 @@
 # Consent and Key Management
 
-`@techsologic/consent-key-management` is a private standalone implementation of registered-device consent. It has no production connections. The [v1 protocol](PROTOCOL.md) describes each callback and host obligation.
+`@techsologic/consent-key-management` is a private standalone implementation of WebAuthn device registration, consent and revocation. It has no production connections. The [v1 protocol](PROTOCOL.md) describes each callback and host obligation.
 
 ## Run locally
 
-Use Node 24 and npm in this checkout.
+Use Node 24 and npm in this checkout. Both tests and demo require the Chromium headless shell for the pinned Playwright version. If absent, run `npx playwright-core install chromium --only-shell` after npm ci. Browser tooling is a development dependency only.
 
 ```sh
 npm ci --ignore-scripts
@@ -12,7 +12,7 @@ npm test
 npm run demo
 ```
 
-The demo uses fixed synthetic credentials, a simulated authenticator and PIN pad, in-memory repositories and an in-process transport. It uses Web Crypto and the AWS Encryption SDK for real key handling. The Node demo supplies the browser SDK's self global before import. The library leaves host globals unchanged.
+The demo registers a fresh virtual CTAP2 device through the Chromium WebAuthn API on a locally intercepted origin. SimpleWebAuthn verifies registration and signed assertions on the server. The account data, PIN pad, repositories and in-process transport are synthetic. It uses Web Crypto and the AWS Encryption SDK for real key handling. The Node demo supplies the browser SDK's self global before import. The library leaves host globals unchanged.
 
 The application receives session.keys with encrypt(objectId, bytes) and decrypt(objectId, bytes). Each returns a result containing data on success or a reason on failure. Object IDs are public authenticated context. The standalone consentObject format is for the example document. Existing product record and backup codecs remain separate. Keep raw credentials and bootstrap material inside trusted plugins.
 
@@ -23,12 +23,31 @@ and self-hosted clients and servers. These are subpath exports of one tarball.
 
 | Import suffix | Purpose |
 | --- | --- |
-| `/client` | ConsentClient, ConsentSession and ConsentResult |
-| `/adapters` | createConsentClient and trusted client plugins |
+| `/client` | DeviceRegistrar, ConsentClient, ConsentSession, KeyManager and results |
+| `/adapters` | createDeviceRegistrar, createConsentClient and trusted client plugins |
 | `/server` | createConsentServer, ConsentServer and service policy |
 
 Keep the server entry point free of browser dependencies. Client imports must
 never include a server implementation. No platform-specific package builds.
+
+## Registration and credential lifecycle
+
+Trusted integration code configures the registrar and client once. Expose the resulting objects to application code.
+
+```ts
+const registrar = createDeviceRegistrar(registrationPlugins);
+const client = createConsentClient(clientPlugins);
+const registration = await registrar.register(signal);
+if (!registration.ok) return registration.reason;
+// Open separately when the user requests access.
+return client.open(signal);
+```
+
+The platform supplies credential creation and assertion prompts in WebAuthn JSON form. Map a user cancellation to null. Provisioning supplies a disposable copy of the already authorized account access key. The library generates the device key, constructs the local creation options, writes the G2 envelope, extracts the returning user handle and opens the credential. The handle and creation options stay inside the trusted device boundary.
+
+On the server, route enrollment to `startRegistration(channelId)` and sign-in to `start(channelId)`. Both continue through `handle(request)`. Only a final authorized sign-in can create an application session. Route an authorized device removal to `revokeDevice(channelId, credentialId)`. The host must supply independent enrollment and revocation policy decisions. Missing policy methods deny those operations.
+
+The package verifies responses using [SimpleWebAuthn](https://simplewebauthn.dev/docs/packages/server). CredentialRepository supplies find, advance, insert and revoke. Store COSE bytes losslessly, enforce the transactional conditions in the interface and propagate revocation to live channels. The standalone scope is standard discoverable WebAuthn credentials with user verification. Product-specific paired native proofs, account creation, invitation authorization and recovery remain host integration work.
 
 ## Future CLI client
 
@@ -37,7 +56,7 @@ Keep serialized messages independent of TypeScript classes, browser APIs and
 npm. Before implementing that client, document the agent flow separately and
 supply language-neutral synthetic fixtures for encoding, decoding and expected
 outcomes. A CLI must follow its own authorization policy. The standalone runtime
-covers registered-device access only.
+covers device registration, registered-device access and revocation.
 
 ## Application interface
 

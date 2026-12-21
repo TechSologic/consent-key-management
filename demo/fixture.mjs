@@ -1,10 +1,11 @@
 import './browser.mjs';
-import { createConsentClient, readLocalAssertion } from '@techsologic/consent-key-management/adapters';
+import { virtualDevice } from './device.mjs';
+import { createDeviceRegistrar, createConsentClient, readLocalAssertion } from '@techsologic/consent-key-management/adapters';
 import { createConsentServer } from '@techsologic/consent-key-management/server';
 import samples from '../test/fixtures/synthetic-formats.json' with { type: 'json' };
 
-// Simulation only. No real WebAuthn verifier, keypad, durable store or network.
-export function fixture({ legacy = false, sessionMs = 60000 } = {}) {
+// The PIN pad, storage, authorization and transport are local test doubles.
+export async function fixture({ legacy = false, sessionMs = 60000, enroll = true, allowedOrigins } = {}) {
   const pending = new Map();
   const requests = [];
   const events = [];
@@ -12,7 +13,7 @@ export function fixture({ legacy = false, sessionMs = 60000 } = {}) {
   const rp = 'app.example';
   const origin = 'https://' + rp;
   const record = {
-    account: 'synthetic', credentialId: 'fixture-device', revision: '1',
+    account: 'synthetic', credentialId: '', revision: '1',
     wrapper: legacy ? samples.oldMetadata : samples.metadata, supportsMigration: true,
     async checkMetadata(value) { return value === 'synthetic server metadata'; },
     async issuePad() { return { id: 'demo-pad', image: 'demo-image' }; },
@@ -21,15 +22,34 @@ export function fixture({ legacy = false, sessionMs = 60000 } = {}) {
     },
     async releaseWrappedKey() { events.push('release'); return samples.clientData; },
   };
+  let stored;
   const credentials = {
-    async verify(proof, expected) {
-      if (proof.id !== record.credentialId || proof.clientDataJSON !== expected.challenge ||
-          proof.signature !== 'simulated' || proof.authenticatorData !== 'demo' ||
-          expected.relyingPartyId !== rp || !expected.allowedOrigins.includes(origin)) return null;
-      return { account: record.account, credential: legacy ? samples.oldCredential : samples.credential };
+    async find(id) { return stored?.id === id ? stored : null; },
+    async advance(original, counter) {
+      if (stored !== original) return false;
+      stored = { ...original, counter };
+      return true;
+    },
+    async insert(grant, device) {
+      if (stored || grant.account !== record.account || grant.revision !== record.revision) return false;
+      stored = device;
+      record.credentialId = device.id;
+      return true;
+    },
+    async revoke(grant, device) {
+      if (stored !== device || grant.revision !== record.revision) return false;
+      stored = undefined;
+      revoked.abort();
+      return true;
     },
   };
   const policy = {
+    async enrollment(channel) {
+      return channel === 'enrollment' ? { account: record.account, revision: record.revision } : null;
+    },
+    async revocation(channel) {
+      return channel === 'admin' ? { account: record.account, revision: record.revision } : null;
+    },
     async finalize(channel, binding, replacement) {
       events.push('finalize');
       const current = () => binding.revision === record.revision && binding.account === record.account
@@ -57,14 +77,15 @@ export function fixture({ legacy = false, sessionMs = 60000 } = {}) {
   };
   const server = createConsentServer({
     credentials, access: { async load() { return record; } }, policy, sessions,
-    relyingPartyId: rp, allowedOrigins: [origin], sessionMs,
+    relyingPartyId: rp, allowedOrigins: allowedOrigins ?? [origin], sessionMs,
   });
+  const device = await virtualDevice();
   let sequence = 0;
   const plugins = {
-    async connect() {
-      const channelId = String(++sequence);
+    async connect(_signal, channelId = String(++sequence)) {
       return {
         serviceId: origin, relyingPartyId: rp, revoked: revoked.signal,
+        async startRegistration() { return (await server.startRegistration(channelId)).bytes; },
         async start() { return (await server.start(channelId)).bytes; },
         async exchange({ bytes }) {
           requests.push(JSON.parse(new TextDecoder().decode(bytes)));
@@ -78,15 +99,27 @@ export function fixture({ legacy = false, sessionMs = 60000 } = {}) {
     },
     authenticator: {
       async authenticate(challenge) {
-        return readLocalAssertion(challenge, { id: record.credentialId, response: {
-          userHandle: legacy ? samples.oldHandle : samples.handle,
-          clientDataJSON: challenge.options.challenge, authenticatorData: 'demo', signature: 'simulated',
-        } });
+        return readLocalAssertion(challenge, await device.get(challenge.options));
       },
     },
     prompts: { async keypad() { return [{ x: 5, y: 7 }]; } },
     sessionBridge: null,
   };
+  const registration = {
+    label: 'Local test',
+    connect: signal => plugins.connect(signal, 'enrollment'),
+    async provision(account) { return account === record.account ? new Uint8Array(32).fill(7) : null; },
+    create: challenge => device.create(challenge.options),
+  };
+  const registrar = createDeviceRegistrar(registration);
+  if (enroll) {
+    const result = await registrar.register();
+    if (!result.ok) {
+      await device.close();
+      throw new Error('Fixture registration failed: ' + result.reason);
+    }
+    requests.length = events.length = 0;
+  }
   return { client: createConsentClient(plugins), plugins, server, record, credentials, policy,
-    pending, events, requests, revoked };
+    registration, registrar, device, pending, events, requests, revoked };
 }

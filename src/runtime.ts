@@ -7,7 +7,10 @@ const assertions = new WeakMap<LocalAssertion, { challenge: LocalChallenge; proo
 
 /** Accept a JSON-form assertion. Keep the device handle out of the wire proof. */
 export function readLocalAssertion(challenge: LocalChallenge, providerResponse: unknown): LocalAssertion {
-  const { id, response } = providerResponse as { id: unknown; response: { userHandle: unknown } };
+  const { id, rawId, type, response } = providerResponse as {
+    id: unknown; rawId: unknown; type: unknown; response: { userHandle: unknown };
+  };
+  if (type !== 'public-key' || id !== rawId) throw new Error('Invalid provider response');
   const assertion = Object.freeze({}) as LocalAssertion;
   assertions.set(assertion, { challenge, proof: proofOf(id, response), handle: field(response.userHandle) });
   return assertion;

@@ -1,5 +1,7 @@
+import { WebAuthn, type CredentialRepository, type Enrollment } from './webauthn.js';
+export type { DeviceCredential, CredentialRepository, Enrollment } from './webauthn.js';
 import { randomBytes } from 'node:crypto';
-import { encode, field, readReply, type Click, type Proof, type Response } from './protocol.js';
+import { encode, field, readReply, type Click, type Response } from './protocol.js';
 
 export interface ServerRequest {
   /** Derived from the authenticated channel, never a client-supplied body field. */
@@ -7,20 +9,15 @@ export interface ServerRequest {
   readonly bytes: Uint8Array;
 }
 export interface ServerResponse {
-  readonly status: 'continue' | 'authorized' | 'denied';
+  readonly status: 'continue' | 'registered' | 'authorized' | 'denied';
   readonly bytes: Uint8Array;
 }
 export interface ConsentServer {
+  startRegistration(channelId: string): Promise<ServerResponse>;
+  revokeDevice(channelId: string, credentialId: string): Promise<boolean>;
   start(channelId: string): Promise<ServerResponse>;
   handle(request: ServerRequest): Promise<ServerResponse>;
 }
-export interface CredentialRepository {
-  /** Verify the registered credential, challenge, RP, origin and device policy. */
-  verify(proof: Proof, expected: {
-    challenge: string; relyingPartyId: string; allowedOrigins: readonly string[];
-  }): Promise<{ account: string; credential: string } | null>;
-}
-
 export interface Binding {
   readonly account: string;
   readonly credentialId: string;
@@ -45,6 +42,9 @@ export interface PendingKeyUpdate {
   commit(): Promise<'updated' | 'recovery-removed' | 'deferred' | 'conflict'>;
 }
 export interface AccessPolicy {
+  /** Only grant enrollment on an independently authorized channel. */
+  enrollment?(channelId: string): Promise<Enrollment | null>;
+  revocation?(channelId: string, credentialId: string): Promise<Enrollment | null>;
   /** Recheck authority against the current store. Never accept a replacement without a transaction. */
   finalize(channelId: string, binding: Binding, replacement?: string): Promise<
     | { readonly allowed: false }
@@ -52,6 +52,7 @@ export interface AccessPolicy {
   >;
 }
 type Phase =
+  | { next: 'attest'; challenge: string; grant: Enrollment }
   | { next: 'proof'; challenge: string }
   | { next: 'identity'; binding: Binding }
   | { next: 'clicks'; binding: Binding; replacement?: string; padId: string }
@@ -83,6 +84,7 @@ const deny = () => finish({ type: 'denied' });
 const expired = () => finish({ type: 'expired' });
 
 class Server implements ConsentServer {
+  readonly #webauthn: WebAuthn;
   readonly #options: ConsentServerOptions;
   constructor(options: ConsentServerOptions) {
     field(options.relyingPartyId);
@@ -92,6 +94,24 @@ class Server implements ConsentServer {
         throw new Error('Invalid lifetime');
     }
     this.#options = { ...options, allowedOrigins: Object.freeze(options.allowedOrigins.map(field)) };
+    this.#webauthn = new WebAuthn(this.#options);
+  }
+  async startRegistration(channelId: string): Promise<ServerResponse> {
+    const grant = await this.#options.policy.enrollment?.(field(channelId));
+    if (!grant?.account || !grant.revision) return deny();
+    const challenge = token();
+    return this.issue(channelId, Date.now() + (this.#options.attemptMs ?? 120000),
+      { next: 'attest', grant: { ...grant }, challenge },
+      { type: 'enroll', account: grant.account, challenge, rpId: this.#options.relyingPartyId });
+  }
+  async revokeDevice(channelId: string, credentialId: string): Promise<boolean> {
+    const { credentials, policy, relyingPartyId } = this.#options;
+    const grant = await policy.revocation?.(field(channelId), field(credentialId));
+    if (!grant?.account || !grant.revision) return false;
+    const device = await credentials.find(credentialId);
+    if (!device || device.id !== credentialId || device.account !== grant.account ||
+        device.relyingPartyId !== relyingPartyId) return false;
+    return credentials.revoke(grant, device);
   }
   private async issue(channel: string, expiresAt: number, phase: Phase, message: Response): Promise<ServerResponse> {
     if (Date.now() >= expiresAt) return expired();
@@ -111,18 +131,29 @@ class Server implements ConsentServer {
     let reply: ReturnType<typeof readReply>;
     try { reply = readReply(request.bytes); } catch { return deny(); }
     const { message, step } = reply;
-    const { sessions, credentials, access, policy, relyingPartyId, allowedOrigins } = this.#options;
+    const { sessions, credentials, access, policy, relyingPartyId } = this.#options;
     const state = await sessions.take(channel, step);
     if (!state || state.next !== message.type) return deny();
     const { expiresAt } = state;
     if (Date.now() >= expiresAt) return expired();
 
+    if (state.next === 'attest') {
+      if (message.type !== 'attest') return deny();
+      const { grant, challenge } = state;
+      const device = await this.#webauthn.register(challenge, message.proof, grant.account, message.credential);
+      if (!device) return deny();
+      const current = await policy.enrollment?.(channel);
+      if (!current || current.account !== grant.account || current.revision !== grant.revision) return deny();
+      if (Date.now() >= expiresAt) return expired();
+      if (!await credentials.insert(grant, device)) return deny();
+      return { status: 'registered', bytes: encode('end', { type: 'registered' }) };
+    }
     if (state.next === 'proof') {
       if (message.type !== 'proof') return deny();
-      const identity = await credentials.verify(message.proof, {
-        challenge: state.challenge, relyingPartyId, allowedOrigins,
-      });
+      const identity = await credentials.find(message.proof.id);
       if (!identity) return deny();
+      const counter = await this.#webauthn.authenticate(state.challenge, message.proof, identity);
+      if (counter === null || Date.now() >= expiresAt || !await credentials.advance(identity, counter)) return deny();
       const { account, credential } = identity;
       const credentialId = message.proof.id;
       const record = await access.load(account, credentialId);
@@ -133,6 +164,9 @@ class Server implements ConsentServer {
     }
 
     const { binding } = state;
+    const active = await credentials.find(binding.credentialId);
+    if (!active || active.id !== binding.credentialId || active.account !== binding.account ||
+        active.relyingPartyId !== relyingPartyId) return deny();
     const record = await access.load(binding.account, binding.credentialId);
     if (!record || record.account !== binding.account || record.credentialId !== binding.credentialId
       || record.revision !== binding.revision || Date.now() >= expiresAt) return deny();

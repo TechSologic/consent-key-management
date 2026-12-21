@@ -1,6 +1,6 @@
 {
   "name": "@techsologic/consent-key-management",
-  "version": "0.1.0-alpha.0",
+  "version": "0.1.0-alpha.1",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
@@ -29,11 +29,13 @@
     "prepack": "npm run build"
   },
   "devDependencies": {
-    "typescript": "5.9.3",
-    "@types/node": "26.6.5"
+    "@types/node": "26.6.5",
+    "playwright-core": "1.64.1",
+    "typescript": "5.9.3"
   },
   "dependencies": {
-    "@aws-crypto/client-browser": "4.2.4"
+    "@aws-crypto/client-browser": "4.2.4",
+    "@simplewebauthn/server": "13.3.3"
   },
   "description": "Three-party consent and session-scoped key management"
 }

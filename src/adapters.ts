@@ -8,17 +8,20 @@ export interface ConsentRequest {
   readonly [request]: true;
   readonly bytes: Uint8Array;
 }
-export interface ConsentTransport {
+interface Channel {
   /** Fixed, trusted service binding. Never chosen from a server reply. */
   readonly serviceId: string;
   readonly relyingPartyId: string;
-  readonly channelKey?: CryptoKey;
   readonly revoked?: AbortSignal;
-  /** Start normal access on a fresh channel. */
-  start(signal: AbortSignal): Promise<Uint8Array>;
   exchange(message: ConsentRequest, signal: AbortSignal): Promise<Uint8Array>;
   /** Cancel outstanding work and retire this channel. */
   close(): void;
+}
+
+export interface ConsentTransport extends Channel {
+  readonly channelKey?: CryptoKey;
+  /** Start normal access on a fresh channel. */
+  start(signal: AbortSignal): Promise<Uint8Array>;
 }
 
 /** Provider-specific options and assertion stay on the device side of the boundary. */
@@ -77,3 +80,19 @@ export interface ClientPlugins {
   readonly sessionBridge: SessionBridge | null;
 }
 export { createConsentClient, readLocalAssertion } from './runtime.js';
+
+export interface RegistrationTransport extends Channel {
+  startRegistration(signal: AbortSignal): Promise<Uint8Array>;
+}
+export interface RegistrationPlugins {
+  readonly label: string;
+  connect(signal: AbortSignal): Promise<RegistrationTransport>;
+  /** Return a disposable copy for the independently authorized account only. */
+  provision(account: string, signal: AbortSignal): Promise<Uint8Array | null>;
+  /** Invoke the platform's credential creation UI. Never log or forward the options. */
+  create(challenge: LocalChallenge, signal: AbortSignal): Promise<{
+    type: string; id: string; rawId: string;
+    response: { clientDataJSON: string; attestationObject: string };
+  } | null>;
+}
+export { createDeviceRegistrar } from './registration.js';

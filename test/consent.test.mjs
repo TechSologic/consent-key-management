@@ -1,9 +1,17 @@
-import { fixture } from '../demo/fixture.mjs';
-import { test } from 'node:test';
+import { fixture as setup } from '../demo/fixture.mjs';
+import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import samples from './fixtures/synthetic-formats.json' with { type: 'json' };
 import { deviceBytes, openCredential, openMetadata, openDataKey } from '../dist/keys.js';
+
+const devices = [];
+async function fixture(options) {
+  const result = await setup(options);
+  devices.push(result.device);
+  return result;
+}
+afterEach(async () => { for (const device of devices.splice(0)) await device.close(); });
 
 const encode = obj => new TextEncoder().encode(JSON.stringify(obj));
 const fail = reason => ({ ok: false, reason });
@@ -32,13 +40,13 @@ for (const legacy of [false, true]) {
 }
 
 test('registered access, private fields stay local, encrypted data survives reopening', async () => {
-  const { client, requests, events, pending, plugins } = fixture();
+  const { client, requests, events, pending, plugins } = await fixture();
   plugins.prompts.keypad = async () => [{ x: 5, y: 7, extra: 'private' }];
   const { session } = await client.open();
   assert.deepEqual(requests.map(r => r.type), ['proof', 'identity', 'clicks', 'installed']);
   assert.deepEqual(Object.keys(requests[0].proof).sort(), ['authenticatorData','clientDataJSON','id','signature']);
   assert.deepEqual(requests[2].clicks, [{ x: 5, y: 7 }]);
-  assert.equal(JSON.stringify(requests).includes(samples.handle), false);
+  assert.deepEqual(Object.keys(requests[0]).sort(), ['proof', 'step', 'type', 'v']);
   assert.deepEqual(events, ['release', 'finalize']);
   assert.equal(pending.size, 0);
   assert.deepEqual(await client.open(), fail('unavailable'));
@@ -59,7 +67,7 @@ test('registered access, private fields stay local, encrypted data survives reop
 
 test('wrong pad and changed record stop before release', async () => {
   for (const change of [false, true]) {
-    const f = fixture();
+    const f = await fixture();
     f.plugins.prompts.keypad = async () => {
       if (change) f.record.revision = '2';
       return [{ x: change ? 5 : 0, y: 7 }];
@@ -71,7 +79,7 @@ test('wrong pad and changed record stop before release', async () => {
 
 test('cancelled prompt, aborted prompt and provider failure retire the attempt', async () => {
   for (const reason of ['cancelled', 'abort', 'unavailable']) {
-    const f = fixture();
+    const f = await fixture();
     const controller = new AbortController();
     f.plugins.prompts.keypad = async () => {
       if (reason === 'unavailable') throw new Error('provider failed');
@@ -85,7 +93,7 @@ test('cancelled prompt, aborted prompt and provider failure retire the attempt',
 });
 
 test('final denial after installation never starts the bridge or publishes a session', async () => {
-  const f = fixture();
+  const f = await fixture();
   f.plugins.sessionBridge = { async startSession() { f.events.push('bridge'); } };
   f.policy.finalize = async () => ({ allowed: false });
   assert.deepEqual(await f.client.open(), fail('denied'));
@@ -95,7 +103,7 @@ test('final denial after installation never starts the bridge or publishes a ses
 
 test('expiry and service revocation invalidate retained keys', async () => {
   for (const revoke of [false, true]) {
-    const f = fixture({ sessionMs: revoke ? 60000 : 20 });
+    const f = await fixture({ sessionMs: revoke ? 60000 : 20 });
     const { session } = await f.client.open();
     if (revoke) f.revoked.abort();
     else await delay(45);
@@ -106,7 +114,7 @@ test('expiry and service revocation invalidate retained keys', async () => {
 
 test('legacy migration requires advertisement, approval and a working local guard', async () => {
   for (const mode of ['absent', 'unsupported', 'declined', 'changed', 'unknown']) {
-    const f = fixture({ legacy: true });
+    const f = await fixture({ legacy: true });
     if (mode !== 'absent') f.plugins.migration = { ...migration };
     if (mode === 'unsupported') f.record.supportsMigration = false;
     if (mode === 'declined') f.plugins.migration.confirmKeyUpdate = async () => false;
@@ -119,7 +127,7 @@ test('legacy migration requires advertisement, approval and a working local guar
 });
 
 test('only an authorized update writes M2 and the next open skips migration', async () => {
-  const f = fixture({ legacy: true });
+  const f = await fixture({ legacy: true });
   f.plugins.migration = migration;
   const result = await f.client.open();
   result.session.close();
@@ -132,7 +140,7 @@ test('only an authorized update writes M2 and the next open skips migration', as
 
 test('no replacement committed on conflict or denied authorization', async () => {
   for (const allowed of [true, false]) {
-    const f = fixture({ legacy: true });
+    const f = await fixture({ legacy: true });
     f.plugins.migration = migration;
     f.policy.finalize = async () => ({ allowed, update: { async commit() { return 'conflict'; } } });
     assert.deepEqual(await f.client.open(), fail('denied'));
@@ -141,7 +149,7 @@ test('no replacement committed on conflict or denied authorization', async () =>
 });
 
 test('committed recovery change reported even when worker handoff fails', async () => {
-  const f = fixture({ legacy: true });
+  const f = await fixture({ legacy: true });
   f.plugins.migration = { ...migration, async recoveryRemoved() { f.events.push('notice'); } };
   f.policy.finalize = async () => ({ allowed: true, update: { async commit() { return 'recovery-removed'; } } });
   const connect = f.plugins.connect;
@@ -159,11 +167,12 @@ test('committed recovery change reported even when worker handoff fails', async 
 });
 
 test('steps are channel-bound, single use and expire', async () => {
-  const f = fixture();
+  const f = await fixture();
   const start = async () => {
     const { step, challenge } = JSON.parse(new TextDecoder().decode((await f.server.start('a')).bytes));
-    return encode({ v: 1, step, type: 'proof', proof: { id: f.record.credentialId,
-      clientDataJSON: challenge, authenticatorData: 'demo', signature: 'simulated' } });
+    const { id, response } = await f.device.get({ challenge, rpId: 'app.example', userVerification: 'required' });
+    const { clientDataJSON, authenticatorData, signature } = response;
+    return encode({ v: 1, step, type: 'proof', proof: { id, clientDataJSON, authenticatorData, signature } });
   };
   const send = (bytes, channelId = 'a') => f.server.handle({ channelId, bytes });
   const bytes = await start();
@@ -178,7 +187,7 @@ test('steps are channel-bound, single use and expire', async () => {
 });
 
 test('deferred update opens without changing recovery or stored metadata', async () => {
-  const f = fixture({ legacy: true });
+  const f = await fixture({ legacy: true });
   f.plugins.migration = migration;
   f.policy.finalize = async () => ({ allowed: true, update: { async commit() { return 'deferred'; } } });
   (await f.client.open()).session.close();
@@ -186,7 +195,7 @@ test('deferred update opens without changing recovery or stored metadata', async
 });
 
 test('changed relying party stops before invoking the provider', async () => {
-  const f = fixture();
+  const f = await fixture();
   const connect = f.plugins.connect;
   f.plugins.connect = async () => ({ ...await connect(), relyingPartyId: 'other.example' });
   f.plugins.authenticator.authenticate = async () => { throw new Error('unexpected prompt'); };
@@ -195,9 +204,81 @@ test('changed relying party stops before invoking the provider', async () => {
 });
 
 test('concurrent opens on the same client never share a channel', async () => {
-  const f = fixture();
+  const f = await fixture();
   const first = f.client.open();
   assert.deepEqual(await f.client.open(), fail('unavailable'));
   (await first).session.close();
   assert.equal(f.events.filter(v => v === 'close').length, 1);
+});
+
+test('registration keeps handle local, wipes provisioning bytes and opens only after sign-in', async () => {
+  const f = await fixture({ enroll: false });
+  const access = new Uint8Array(32).fill(7);
+  f.registration.provision = async () => access;
+  let handle;
+  f.registration.create = async ({ options }) => {
+    handle = options.user.id;
+    return f.device.create(options);
+  };
+  assert.deepEqual(await f.registrar.register(), { ok: true });
+  assert.match(handle, /^[a-zA-Z0-9_-]{43}$/);
+  assert.deepEqual(access, new Uint8Array(32));
+  assert.equal(f.requests.length, 1);
+  const [attestation] = f.requests;
+  assert.deepEqual(Object.keys(attestation.proof).sort(), ['attestationObject', 'clientDataJSON', 'id']);
+  assert.equal(JSON.stringify(attestation).includes(handle), false);
+  const original = await f.credentials.find(f.record.credentialId);
+  assert.match(original.credential, /^G2:/);
+  assert.equal(original.credential, attestation.credential);
+  assert.deepEqual(f.events, ['close']);
+  const { session } = await f.client.open();
+  session.close();
+  const current = await f.credentials.find(original.id);
+  assert.ok(current.counter > original.counter);
+});
+
+test('no enrollment without authorization, including a changed grant during registration', async () => {
+  const f = await fixture({ enroll: false });
+  assert.equal((await f.server.startRegistration('ordinary')).status, 'denied');
+  f.registration.create = async ({ options }) => {
+    f.record.revision = '2';
+    return f.device.create(options);
+  };
+  assert.deepEqual(await f.registrar.register(), fail('denied'));
+  assert.equal(f.record.credentialId, '');
+  assert.equal(f.pending.size, 0);
+});
+
+test('registration rejects a response outside the configured origins', async () => {
+  const f = await fixture({ enroll: false, allowedOrigins: ['https://other.example'] });
+  assert.deepEqual(await f.registrar.register(), fail('denied'));
+  assert.equal(f.record.credentialId, '');
+});
+
+test('cancelled creation leaves no server credential', async () => {
+  const f = await fixture({ enroll: false });
+  f.registration.create = async () => null;
+  assert.deepEqual(await f.registrar.register(), fail('cancelled'));
+  assert.equal(f.requests.length, 0);
+  assert.equal(f.pending.size, 0);
+});
+
+test('counter transaction failure stops before credential release', async () => {
+  const f = await fixture();
+  f.credentials.advance = async () => false;
+  assert.deepEqual(await f.client.open(), fail('denied'));
+  assert.deepEqual(f.requests.map(r => r.type), ['proof']);
+});
+
+test('revoking a credential ends the live session and removes the active record', async () => {
+  const f = await fixture();
+  const { session } = await f.client.open();
+  const id = f.record.credentialId;
+  assert.equal(await f.server.revokeDevice('ordinary', id), false);
+  assert.equal(session.closed.aborted, false);
+  assert.equal(await f.server.revokeDevice('admin', id), true);
+  assert.equal(await f.credentials.find(id), null);
+  assert.equal(session.closed.aborted, true);
+  assert.deepEqual(await session.keys.encrypt('doc', encode('data')), fail('closed'));
+  assert.equal(await f.server.revokeDevice('admin', id), false);
 });

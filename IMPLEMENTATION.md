@@ -11,7 +11,7 @@ references do not identify the builds deployed to users.
 
 ## UnoLock adapter mapping
 
-The proposed package uses one contract for both hosts. A verified credential identifies the
+The standalone package uses one contract for both hosts. A verified credential identifies the
 account. Confirm that the local credential belongs to the same identity
 before releasing or installing account keys. If the binding is missing or
 inconsistent, stop. Neither the application nor a plugin selects a deployment
@@ -77,6 +77,12 @@ original binding. The existing service transaction remains authoritative.
 
 The host derives channel identity and supplies credential, access, session and policy plugins. The standalone [protocol](PROTOCOL.md) implements one-use callback state and an explicit PIN step. It starts the bridge after final authorization. The production mappings above also need paired devices, optional prompts, CAPTCHA, early worker bootstrap, host error callbacks and token issuance. Existing services retain those responsibilities until integration testing is complete.
 
+## Device integration
+
+The standard WebAuthn path now lives in src/webauthn.ts. The host repositories translate existing credential IDs, COSE public keys, counters and encrypted credential data to DeviceCredential. The registration writer in src/keys.ts follows AuthWebauthnFlowService.encryptCredentialsObjectAndUpdateRegistrationOptions. The plugin provisions the access key only after independent local account authorization. The library clears the disposable copy before prompting.
+
+Keep product-specific origin and paired-key policies in place until equivalent adapters are tested. The managed lib/security/pairedDeviceKey.ts and federated src/authz/webauthnProvider.ts also handle native device variants outside this standard path. Do not route those proofs through the standard verifier or change existing host origin lists to accommodate them.
+
 ## Validation and remaining work
 
 The managed client's `design/security-packages/components/consent.contract.ts`
@@ -85,7 +91,7 @@ directions, worker methods, the migration guard and the keypad result type.
 The package tests check examples and prohibited calls. These checks establish
 type compatibility only.
 
-Standalone runtime tests use the fixed managed synthetic samples, a simulated device and an in-process server. Both existing client source trees independently read a package-generated M2 replacement using their SafeCrypto readers. This establishes compatibility for those samples only.
+Standalone runtime tests use the fixed managed synthetic samples, a Chromium virtual authenticator and an in-process server using the same SimpleWebAuthn 13.3.3 as both host checkouts. Both existing client source trees independently read package-generated device handles, G2 credentials and an M2 replacement using their SafeCrypto readers. This establishes compatibility for those samples only.
 
 The following counts come from the earlier host source review. They are separate from the standalone tests.
 

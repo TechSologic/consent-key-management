@@ -1,6 +1,10 @@
 import type { ConsentClient } from '@techsologic/consent-key-management/client';
 import { createConsentServer, type ConsentServerOptions } from '@techsologic/consent-key-management/server';
-import { createConsentClient, readLocalAssertion, type ClientPlugins, type Authenticator } from '@techsologic/consent-key-management/adapters';
+import { createDeviceRegistrar, type RegistrationPlugins, createConsentClient, readLocalAssertion, type ClientPlugins, type Authenticator } from '@techsologic/consent-key-management/adapters';
+
+export function configureEnrollment(plugins: RegistrationPlugins) {
+  return createDeviceRegistrar(plugins);
+}
 
 export function configureClient(plugins: ClientPlugins) {
   return createConsentClient(plugins);

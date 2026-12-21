@@ -134,3 +134,22 @@ export class SessionKeys implements KeyManager {
     } catch { return { ok: false, reason: this.#live() ? 'invalid-data' : 'closed' }; }
   }
 }
+
+/** Same G2 JSON, IV and encoding as the existing client credential writer. */
+export async function sealCredential(account: string, access: Uint8Array) {
+  if (access.length !== 32) throw new Error('Invalid provisioning key');
+  const device = crypto.getRandomValues(new Uint8Array(32));
+  const plain = utf8.encode(JSON.stringify({ id: field(account), pass: base64(access) }));
+  try {
+    const key = await crypto.subtle.importKey('raw', device, 'AES-GCM', false, ['encrypt']);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain);
+    const payload = new Uint8Array(iv.length + ciphertext.byteLength);
+    payload.set(iv);
+    payload.set(new Uint8Array(ciphertext), iv.length);
+    return {
+      handle: base64(device).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', ''),
+      credential: 'G2:' + base64(payload),
+    };
+  } finally { device.fill(0); plain.fill(0); }
+}

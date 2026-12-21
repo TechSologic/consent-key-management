@@ -20,3 +20,9 @@ export interface ConsentSession {
   /** Idempotent. Local access ends synchronously, even when offline. */
   close(): void;
 }
+
+export type RegistrationResult = { readonly ok: true } | Extract<ConsentResult, { ok: false }>;
+export interface DeviceRegistrar {
+  /** Registration does not create a session. */
+  register(signal?: AbortSignal): Promise<RegistrationResult>;
+}
