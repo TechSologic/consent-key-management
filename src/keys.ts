@@ -1,46 +1,20 @@
+import { deviceBytes, openPacket, sealPacket } from './device-packet.js';
 import { buildClient, CommitmentPolicy, RawAesKeyringWebCrypto as Ring,
   RawAesWrappingSuiteIdentifier } from '@aws-crypto/client-browser';
 import { field } from './protocol.js';
 
 const codec = buildClient(CommitmentPolicy.REQUIRE_ENCRYPT_REQUIRE_DECRYPT);
 const wrappingSuite = RawAesWrappingSuiteIdentifier.AES256_GCM_IV12_TAG16_NO_PADDING;
-const utf8 = new TextEncoder();
-const decode = (v: Uint8Array) => new TextDecoder('utf-8', { fatal: true }).decode(v);
-function base64(bytes: Uint8Array): string {
-  let text = '';
-  for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
-  return btoa(text);
-}
-function bytes(s: string): Uint8Array<ArrayBuffer> {
-  return Uint8Array.from(atob(s), c => c.charCodeAt(0));
-}
+import { base64, bytes, decode, utf8 } from './encoding.js';
 
-export function deviceBytes(handle: string) {
-  const raw = bytes(handle.replaceAll('-', '+').replaceAll('_', '/'));
-  try {
-    const key = handle.length === 43 ? raw.slice() : bytes(decode(raw));
-    if (key.length !== 32) throw new Error('Invalid device material');
-    return key;
-  } finally { raw.fill(0); }
-}
+export { deviceBytes };
 
 export async function openCredential(envelope: string, handle: string) {
-  const device = deviceBytes(handle);
-  try {
-    const key = await crypto.subtle.importKey('raw', device, 'AES-GCM', false, ['decrypt']);
-    const current = envelope.startsWith('G2:');
-    const raw = bytes(current ? envelope.slice(3) : envelope);
-    const offset = current ? 12 : 16;
-    const plain = new Uint8Array(await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: raw.subarray(0, offset) }, key, raw.subarray(offset)));
-    try {
-      const credential = JSON.parse(decode(plain));
-      const account = field(credential.id);
-      const access = bytes(field(credential.pass));
-      if (access.length !== 32) { access.fill(0); throw new Error("Invalid credential"); }
-      return { account, access };
-    } finally { plain.fill(0); }
-  } finally { device.fill(0); }
+  const credential = await openPacket(envelope, deviceBytes(handle));
+  const account = field(credential.id);
+  const access = bytes(field(credential.pass));
+  if (access.length !== 32) { access.fill(0); throw new Error('Invalid credential'); }
+  return { account, access };
 }
 
 async function metadataKey(access: Uint8Array<ArrayBuffer>, legacy: boolean) {
@@ -138,18 +112,5 @@ export class SessionKeys implements KeyManager {
 /** Same G2 JSON, IV and encoding as the existing client credential writer. */
 export async function sealCredential(account: string, access: Uint8Array) {
   if (access.length !== 32) throw new Error('Invalid provisioning key');
-  const device = crypto.getRandomValues(new Uint8Array(32));
-  const plain = utf8.encode(JSON.stringify({ id: field(account), pass: base64(access) }));
-  try {
-    const key = await crypto.subtle.importKey('raw', device, 'AES-GCM', false, ['encrypt']);
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain);
-    const payload = new Uint8Array(iv.length + ciphertext.byteLength);
-    payload.set(iv);
-    payload.set(new Uint8Array(ciphertext), iv.length);
-    return {
-      handle: base64(device).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', ''),
-      credential: 'G2:' + base64(payload),
-    };
-  } finally { device.fill(0); plain.fill(0); }
+  return sealPacket(field(account), base64(access));
 }

@@ -1,5 +1,9 @@
 # Consent and Key Management
 
+For existing WebAuthn clients, see [device credential integration](HOST-INTEGRATION.md).
+The browser-only `/device` entry point requires Web Crypto and no server dependencies.
+
+
 `@techsologic/consent-key-management` is a private standalone implementation of WebAuthn device registration, consent and revocation. It has no production connections. The [v2 protocol](PROTOCOL.md) describes each callback and host obligation.
 
 ## Run locally

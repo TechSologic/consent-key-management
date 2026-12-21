@@ -1,5 +1,27 @@
 # Registered-device integration trial
 
+## Client device credentials (0.2.0-alpha.4)
+
+Both clients use `DeviceCredential` from `@techsologic/consent-key-management/device`.
+The browser and native plugins still select the authenticator, manage platform
+storage and return a WebAuthn JSON response. No plugin method changed.
+
+1. Call `await DeviceCredential.create({ id, pass })` with the existing account
+   identifier and Base64 access key. Give only the authenticator the returned
+   `handle` as `user.id`. Store the returned `credential` in the existing data field.
+2. Call `DeviceCredential.take(assertion.response)` before building a callback.
+   It removes the local user handle in place and returns a one-use opener.
+   On a null result stop and discard the assertion. Never forward it.
+3. Send the stripped assertion and call `await opener.open(data)` with the
+   returned credential. Discard the opener on cancellation or transport failure
+   with `opener.discard()`. Failures return null. Retry with a fresh assertion.
+
+New writes use the same 43-character Base64URL handle and G2 envelope with
+a 12-byte IV. Reads also support nested legacy handles and unprefixed packets
+with a 16-byte IV, independently. No record migration, client version negotiation
+or server callback change is required. PIN, recovery and session policy stay
+with the application.
+
 ## Server device verification (0.2.0-alpha.3)
 
 The standalone server and both host adapters use `DeviceProofVerifier` from
