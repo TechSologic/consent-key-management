@@ -1,6 +1,17 @@
 import type { ConsentClient } from '@techsologic/consent-key-management/client';
 import { createConsentServer, type ConsentServerOptions } from '@techsologic/consent-key-management/server';
-import { createDeviceRegistrar, type RegistrationPlugins, createConsentClient, readLocalAssertion, type ClientPlugins, type Authenticator } from '@techsologic/consent-key-management/adapters';
+import { createDeviceRegistrar, type RegistrationPlugins, createConsentClient, readLocalAssertion, type ClientPlugins, type DeviceAuthenticator, type Authenticator } from '@techsologic/consent-key-management/adapters';
+
+export function configureDevice(
+  authenticator: DeviceAuthenticator,
+  enrollment: Omit<RegistrationPlugins, 'authenticator'>,
+  access: Omit<ClientPlugins, 'authenticator'>,
+) {
+  return {
+    registrar: createDeviceRegistrar({ ...enrollment, authenticator }),
+    client: createConsentClient({ ...access, authenticator }),
+  };
+}
 
 export function configureEnrollment(plugins: RegistrationPlugins) {
   return createDeviceRegistrar(plugins);
@@ -17,7 +28,7 @@ export async function useSession(client: ConsentClient) {
     // Use result.session with the other components here.
     return 'opened';
   } finally {
-    result.session.close();
+    await result.session.close();
   }
 }
 

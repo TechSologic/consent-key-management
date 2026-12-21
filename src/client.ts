@@ -11,14 +11,16 @@ export type ConsentResult =
   | { readonly ok: true; readonly session: ConsentSession }
   | { readonly ok: false; readonly reason: 'cancelled' | 'denied' | 'expired' | 'unavailable' };
 
+export type CloseResult = { readonly ok: true } | { readonly ok: false; readonly reason: 'unavailable' };
+
 declare const liveSession: unique symbol;
 export interface ConsentSession {
   readonly [liveSession]: true;
   readonly keys: KeyManager;
-  /** Aborted on close, expiry, replacement or revocation. */
+  /** Aborted on close, expiry or revocation. */
   readonly closed: AbortSignal;
-  /** Idempotent. Local access ends synchronously, even when offline. */
-  close(): void;
+  /** Local access ends synchronously. Repeated calls return the same cleanup promise. */
+  close(): Promise<CloseResult>;
 }
 
 export type RegistrationResult = { readonly ok: true } | Extract<ConsentResult, { ok: false }>;

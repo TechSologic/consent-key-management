@@ -50,6 +50,10 @@ Terminal frames use step `end`. For example, a successful installation acknowled
 4. Import the wrapped data key locally before acknowledging installation. Acknowledgement confers no application authority. The host must check current account, credential, revision and authorization before granting. A pending update must conditionally commit against that exact binding. A deferred update preserves the old wrapper and recovery configuration. A conflict denies access. Report committed recovery removal even if local startup subsequently fails.
 5. A grant specifies a positive lifetime in milliseconds up to 2147483647, default 300000. Start the local lifetime on receipt. Publish a session only after any required bridge is ready. Local close, expiry and host revocation disable retained key managers and suppress late results. Hosts enforce their own absolute authorization deadlines independently.
 
+## Local lifecycle
+
+Registration and authentication share a device adapter. This change adds no wire fields. The caller’s cancellation signal ends at session publication. Revocation and the service lifetime remain active throughout worker startup and the published session. Disable local keys before waiting for shutdown. A client must drain outstanding bridge work and complete worker cleanup before starting another connection.
+
 ## Failure and compatibility
 
 A denial or expiry can end any exchange. Cancel locally by aborting the opening operation. Plugins must honor the signal. A transport or storage failure must terminate the channel. Do not retry a pending write based on a missing acknowledgement. Reconcile committed changes with authoritative storage on reconnect.

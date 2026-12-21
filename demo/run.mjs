@@ -16,7 +16,7 @@ try {
     const decrypted = await keys.decrypt('document-1', encrypted.data);
     assert.deepEqual(decrypted, { ok: true, data: original });
     console.log('Encrypted and reopened the sample document.');
-  } finally { session.close(); }
+  } finally { assert.deepEqual(await session.close(), { ok: true }); }
   assert.deepEqual(await keys.encrypt('document-1', new Uint8Array()), { ok: false, reason: 'closed' });
   console.log('Closed the session and verified the retained key manager refused access.');
 } finally { await device.close(); }

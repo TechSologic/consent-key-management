@@ -101,6 +101,7 @@ export async function fixture({ legacy = false, sessionMs = 60000, enroll = true
       };
     },
     authenticator: {
+      register: challenge => device.create(challenge.options),
       async authenticate(challenge) {
         return readLocalAssertion(challenge, await device.get(challenge.options));
       },
@@ -112,7 +113,7 @@ export async function fixture({ legacy = false, sessionMs = 60000, enroll = true
     label: 'Local test',
     connect: signal => plugins.connect(signal, 'enrollment'),
     async provision(account) { return account === record.account ? new Uint8Array(32).fill(7) : null; },
-    create: challenge => device.create(challenge.options),
+    authenticator: plugins.authenticator,
   };
   const registrar = createDeviceRegistrar(registration);
   if (enroll) {

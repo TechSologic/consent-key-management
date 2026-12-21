@@ -37,13 +37,15 @@ See [Recovery boundaries](RECOVERY.md) for the managed and node state transition
 Trusted integration code configures the registrar and client once. Expose the resulting objects to application code.
 
 ```ts
-const registrar = createDeviceRegistrar(registrationPlugins);
-const client = createConsentClient(clientPlugins);
+const registrar = createDeviceRegistrar({ ...registrationPlugins, authenticator });
+const client = createConsentClient({ ...clientPlugins, authenticator });
 const registration = await registrar.register(signal);
 if (!registration.ok) return registration.reason;
 // Open separately when the user requests access.
 return client.open(signal);
 ```
+
+Use one `DeviceAuthenticator` for both operations. Its `register` method receives local creation options and returns the platform’s JSON registration response. Its `authenticate` method passes the JSON assertion through `readLocalAssertion(challenge, response)`. Each entry point requires only its own method. The two challenges have distinct types. Never send creation options or the local assertion object over the channel.
 
 The platform supplies credential creation and assertion prompts in WebAuthn JSON form. Map a user cancellation to null. Provisioning supplies a disposable copy of the already authorized account access key. The library generates the device key, constructs the local creation options, writes the G2 envelope, extracts the returning user handle and opens the credential. The handle and creation options stay inside the trusted device boundary.
 
@@ -89,7 +91,8 @@ if (!result.ok) return showOutcome(result.reason);
 try {
   await useSession(result.session);
 } finally {
-  result.session.close();
+  const cleanup = await result.session.close();
+  if (!cleanup.ok) showOutcome(cleanup.reason);
 }
 ```
 
@@ -97,6 +100,16 @@ Pass an optional abort signal to cancel opening. Cancellation, denial, expiry
 and unavailability are ordinary outcomes. Report unexpected defects separately
 without including secrets. Closing a session is idempotent and immediately
 ends local authority. The closed signal also covers expiry and transport revocation. Close the current session before opening another.
+
+### Cancellation and cleanup
+
+The caller’s signal applies only while opening. After success, close the returned session explicitly. Expiry starts when the grant arrives and includes worker startup time. Pending prompts stop on cancellation or revocation. Late responses cannot publish a session. If registration or final authorization was already submitted, the host must reconcile the outcome before retrying.
+
+Calling `session.close()` disables retained keys and aborts `session.closed` synchronously. Await the returned promise to observe cleanup. Repeated calls return the same promise, including after expiry or revocation. A failed cleanup returns `{ ok: false, reason: 'unavailable' }`. A failed worker shutdown is retried before the next connection. An open during ongoing cleanup returns unavailable.
+
+### Migrating from alpha.2
+
+Move `registrationPlugins.create` to `authenticator.register` and accept a `RegistrationChallenge`. Sign-in code can keep the existing `Authenticator` type. Worker startup and readiness now receive a signal. Invalidate pending work on shutdown, settle both operations, and make `closeSession` retryable. A plugin that never settles keeps that client unavailable. Use a single client per worker session owner. Existing callers can still close synchronously and ignore the cleanup result.
 
 ## Integration
 

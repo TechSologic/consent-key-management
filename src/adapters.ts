@@ -32,9 +32,23 @@ export interface LocalChallenge {
 export interface LocalAssertion {
   readonly [reply]: true;
 }
-export interface Authenticator {
+export interface RegistrationChallenge {
+  readonly [request]: 'registration';
+  readonly options: Readonly<Record<string, unknown>>;
+}
+
+/** One device implementation can serve both entry points. Return null on user cancellation. */
+export interface DeviceAuthenticator {
+  /** Invoke the platform's credential creation UI. Never log or forward the options. */
+  register(challenge: RegistrationChallenge, signal: AbortSignal): Promise<{
+    type: string; id: string; rawId: string;
+    response: { clientDataJSON: string; attestationObject: string };
+  } | null>;
+
   authenticate(challenge: LocalChallenge, signal: AbortSignal): Promise<LocalAssertion | null>;
 }
+
+export type Authenticator = Pick<DeviceAuthenticator, 'authenticate'>;
 
 export interface KeypadPrompt {
   readonly image: string;
@@ -64,8 +78,9 @@ export interface SessionBootstrap {
 }
 export interface SessionBridge {
   /** Consume transient copies. Clear byte buffers even on error. */
-  startSession(payload: SessionBootstrap): Promise<void>;
-  ensureReady(): Promise<void>;
+  startSession(payload: SessionBootstrap, signal: AbortSignal): Promise<void>;
+  ensureReady(signal: AbortSignal): Promise<void>;
+  /** Invalidate outstanding startup work. Must be safe to retry after failure. */
   closeSession(): Promise<void>;
 }
 
@@ -89,10 +104,6 @@ export interface RegistrationPlugins {
   connect(signal: AbortSignal): Promise<RegistrationTransport>;
   /** Return a disposable copy for the independently authorized account only. */
   provision(account: string, signal: AbortSignal): Promise<Uint8Array | null>;
-  /** Invoke the platform's credential creation UI. Never log or forward the options. */
-  create(challenge: LocalChallenge, signal: AbortSignal): Promise<{
-    type: string; id: string; rawId: string;
-    response: { clientDataJSON: string; attestationObject: string };
-  } | null>;
+  readonly authenticator: Pick<DeviceAuthenticator, 'register'>;
 }
 export { createDeviceRegistrar } from './registration.js';

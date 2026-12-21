@@ -216,7 +216,7 @@ test('registration keeps handle local, wipes provisioning bytes and opens only a
   const access = new Uint8Array(32).fill(7);
   f.registration.provision = async () => access;
   let handle;
-  f.registration.create = async ({ options }) => {
+  f.registration.authenticator.register = async ({ options }) => {
     handle = options.user.id;
     return f.device.create(options);
   };
@@ -240,7 +240,7 @@ test('registration keeps handle local, wipes provisioning bytes and opens only a
 test('no enrollment without authorization, including a changed grant during registration', async () => {
   const f = await fixture({ enroll: false });
   assert.equal((await f.server.startRegistration('ordinary')).status, 'denied');
-  f.registration.create = async ({ options }) => {
+  f.registration.authenticator.register = async ({ options }) => {
     f.record.revision = '2';
     return f.device.create(options);
   };
@@ -257,7 +257,7 @@ test('registration rejects a response outside the configured origins', async () 
 
 test('cancelled creation leaves no server credential', async () => {
   const f = await fixture({ enroll: false });
-  f.registration.create = async () => null;
+  f.registration.authenticator.register = async () => null;
   assert.deepEqual(await f.registrar.register(), fail('cancelled'));
   assert.equal(f.requests.length, 0);
   assert.equal(f.pending.size, 0);
@@ -285,8 +285,8 @@ test('revoking a credential ends the live session and removes the active record'
 
 test('withdrawn enrollment authority during the device prompt prevents persistence', async () => {
   const f = await fixture({ enroll: false });
-  const create = f.registration.create;
-  f.registration.create = async (challenge, signal) => {
+  const create = f.registration.authenticator.register;
+  f.registration.authenticator.register = async (challenge, signal) => {
     const response = await create(challenge, signal);
     f.policy.enrollment = async () => null;
     return response;
@@ -382,4 +382,154 @@ test('denial or missing policy decision never implies no PIN approval', async ()
     assert.deepEqual(await f.client.open(), fail('denied'));
   }
   assert.deepEqual(f.events, Array(4).fill('close'));
+});
+
+const interactive = { timeout: 10000 };
+
+test('one device plugin registers and authenticates with separate local challenges', interactive, async () => {
+  const f = await fixture({ enroll: false });
+  assert.equal(f.registration.authenticator, f.plugins.authenticator);
+  assert.deepEqual(await f.registrar.register(), { ok: true });
+  const caller = new AbortController();
+  const { session } = await f.client.open(caller.signal);
+  caller.abort();
+  assert.equal(session.closed.aborted, false);
+  assert.deepEqual(await session.close(), { ok: true });
+});
+
+test('cancellation retires a stalled device prompt and ignores the late assertion', interactive, async () => {
+  const f = await fixture();
+  const controller = new AbortController();
+  const prompt = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  const authenticate = f.plugins.authenticator.authenticate;
+  f.plugins.authenticator.authenticate = async (challenge, signal) => {
+    prompt.resolve(signal);
+    return pending.promise;
+  };
+  const opening = f.client.open(controller.signal);
+  const signal = await prompt.promise;
+  controller.abort();
+  assert.deepEqual(await opening, fail('cancelled'));
+  assert.equal(signal.aborted, true);
+  assert.equal(f.pending.size, 0);
+  f.plugins.authenticator.authenticate = authenticate;
+  const again = await f.client.open();
+  assert.ok(again.ok);
+  pending.resolve({});
+  await delay(0);
+  assert.equal(again.session.closed.aborted, false);
+  assert.equal(f.requests.filter(r => r.type === 'proof').length, 1);
+  await again.session.close();
+});
+
+test('late provisioning bytes and late transports are discarded after cancellation', interactive, async () => {
+  const f = await fixture({ enroll: false });
+  const started = Promise.withResolvers();
+  const provision = Promise.withResolvers();
+  const caller = new AbortController();
+  f.registration.provision = () => { started.resolve(); return provision.promise; };
+  const result = f.registrar.register(caller.signal);
+  await started.promise;
+  caller.abort();
+  assert.deepEqual(await result, fail('cancelled'));
+  const late = new Uint8Array(32).fill(7);
+  provision.resolve(late);
+  await delay(0);
+  assert.deepEqual(late, new Uint8Array(32));
+  assert.equal(f.requests.length, 0);
+  const connecting = Promise.withResolvers();
+  f.plugins.connect = () => connecting.promise;
+  const cancel = new AbortController();
+  const opening = f.client.open(cancel.signal);
+  cancel.abort();
+  assert.deepEqual(await opening, fail('cancelled'));
+  connecting.resolve({ close() { f.events.push('late'); } });
+  await delay(0);
+  assert.deepEqual(f.events, ['close', 'late']);
+});
+
+async function withWorker(f, overrides) {
+  const connect = f.plugins.connect;
+  const channelKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+  f.plugins.connect = async signal => ({ ...await connect(signal), channelKey });
+  f.plugins.sessionBridge = {
+    async startSession() {},
+    async ensureReady() {},
+    async closeSession() { f.events.push('teardown'); },
+    ...overrides,
+  };
+}
+
+test('expiry during worker readiness aborts the plugin before publishing any session', interactive, async () => {
+  const f = await fixture({ sessionMs: 60 });
+  let signal;
+  await withWorker(f, {
+    ensureReady(s) {
+      signal = s;
+      return new Promise(resolve => s.addEventListener('abort', resolve, { once: true }));
+    },
+  });
+  assert.deepEqual(await f.client.open(), fail('expired'));
+  assert.equal(signal.aborted, true);
+  assert.deepEqual(f.events, ['release', 'finalize', 'close', 'teardown']);
+});
+
+test('revocation during worker startup invalidates the bootstrap copy and ignores late success', interactive, async () => {
+  const f = await fixture();
+  const starting = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  await withWorker(f, {
+    startSession(payload, signal) {
+      starting.resolve({ payload, signal });
+      return release.promise;
+    },
+    async ensureReady() { f.events.push('ready'); },
+  });
+  const opening = f.client.open();
+  const { payload, signal } = await starting.promise;
+  f.revoked.abort();
+  assert.deepEqual(await opening, fail('denied'));
+  assert.equal(signal.aborted, true);
+  assert.deepEqual(payload.dataKey, new Uint8Array(32));
+  assert.deepEqual(await f.client.open(), fail('unavailable'));
+  release.resolve();
+  await delay(0);
+  assert.deepEqual(f.events, ['release', 'finalize', 'close', 'teardown']);
+});
+
+test('close invalidates keys immediately and waits for exactly one worker teardown', interactive, async () => {
+  const f = await fixture();
+  const teardown = Promise.withResolvers();
+  let calls = 0;
+  await withWorker(f, { closeSession() { calls++; return teardown.promise; } });
+  const { session } = await f.client.open();
+  const closed = session.close();
+  assert.equal(session.closed.aborted, true);
+  assert.equal(session.close(), closed);
+  assert.deepEqual(await session.keys.encrypt('doc', encode('text')), fail('closed'));
+  assert.deepEqual(await f.client.open(), fail('unavailable'));
+  teardown.resolve();
+  assert.deepEqual(await closed, { ok: true });
+  assert.equal(calls, 1);
+  const again = await f.client.open();
+  assert.ok(again.ok);
+  await again.session.close();
+});
+
+test('failed worker cleanup is observable and retried before connecting again', interactive, async () => {
+  const f = await fixture();
+  let shutdowns = 0;
+  await withWorker(f, { async closeSession() {
+    if (++shutdowns <= 2) throw new Error('worker unavailable');
+  } });
+  const { session } = await f.client.open();
+  assert.deepEqual(await session.close(), fail('unavailable'));
+  assert.equal(session.closed.aborted, true);
+  assert.deepEqual(await f.client.open(), fail('unavailable'));
+  assert.equal(f.requests.filter(r => r.type === 'proof').length, 1);
+  const reopened = await f.client.open();
+  assert.equal(shutdowns, 3);
+  assert.ok(reopened.ok);
+  await reopened.session.close();
 });

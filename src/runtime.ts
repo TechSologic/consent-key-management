@@ -1,6 +1,8 @@
-import type { ClientPlugins, ConsentRequest, ConsentTransport, LocalAssertion, LocalChallenge } from './adapters.js';
-import type { ConsentClient, ConsentSession, ConsentResult } from './client.js';
-import { openCredential, openMetadata, openDataKey, SessionKeys } from './keys.js';
+import { Attempt, Stop } from './attempt.js';
+import type { ClientPlugins, ConsentRequest, LocalAssertion, LocalChallenge } from './adapters.js';
+import type { ConsentClient, ConsentResult } from './client.js';
+import { openCredential, openMetadata, openDataKey } from './keys.js';
+import { SessionLifetime } from './session.js';
 import { encode, readResponse, proofOf, field, type Proof, type Reply, type Response } from './protocol.js';
 
 const assertions = new WeakMap<LocalAssertion, { challenge: LocalChallenge; proof: Proof; handle: string }>();
@@ -16,9 +18,6 @@ export function readLocalAssertion(challenge: LocalChallenge, providerResponse: 
   return assertion;
 }
 
-class Stop {
-  constructor(readonly reason: 'denied' | 'expired' | 'cancelled') {}
-}
 function expect<T extends Response['type']>(message: Response, type: T) {
   if (message.type === 'expired') throw new Stop('expired');
   if (message.type !== type) throw new Stop('denied');
@@ -27,53 +26,42 @@ function expect<T extends Response['type']>(message: Response, type: T) {
 
 class Client implements ConsentClient {
   #busy = false;
+  #retryCleanup: (() => Promise<void>) | undefined;
   readonly #plugins: ClientPlugins;
   constructor(plugins: ClientPlugins) { this.#plugins = plugins; }
 
-  async open(signal = new AbortController().signal): Promise<ConsentResult> {
-    if (signal.aborted) return { ok: false, reason: 'cancelled' };
+  async open(caller = new AbortController().signal): Promise<ConsentResult> {
+    if (caller.aborted) return { ok: false, reason: 'cancelled' };
     if (this.#busy) return { ok: false, reason: 'unavailable' };
     this.#busy = true;
     const { authenticator, prompts, migration, sessionBridge } = this.#plugins;
-    const lifetime = new AbortController();
-    let connection: ConsentTransport | undefined;
-    let keys: SessionKeys | undefined;
+    const attempt = new Attempt(caller);
+    const { signal } = attempt;
+    const lifetime = new SessionLifetime(attempt, retry => {
+      if (retry) this.#retryCleanup = retry;
+      this.#busy = false;
+    });
     let access: Uint8Array<ArrayBuffer> | undefined;
     let data: Uint8Array | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let expiresAt = 0;
-    let bridgeStarted = false;
     let published = false;
-    const close = () => {
-      if (lifetime.signal.aborted) return;
-      keys?.close();
-      clearTimeout(timer);
-      lifetime.abort();
-      connection?.revoked?.removeEventListener('abort', close);
-      try { connection?.close(); } catch { /* Local authority has already ended. */ }
-      if (bridgeStarted && sessionBridge) {
-        void Promise.resolve().then(() => sessionBridge.closeSession()).then(
-          () => { this.#busy = false; }, () => { /* Do not reuse a failed bridge. */ });
-      } else this.#busy = false;
-    };
-    const live = () => {
-      if (Date.now() >= expiresAt) close();
-      return published && !lifetime.signal.aborted;
-    };
-    const check = () => {
-      signal.throwIfAborted();
-      if (connection?.revoked?.aborted) throw new Stop('denied');
-    };
+    const check = () => attempt.check();
     try {
-      const channel = connection = await this.#plugins.connect(signal);
-      check();
+      if (this.#retryCleanup) {
+        await this.#retryCleanup();
+        this.#retryCleanup = undefined;
+        check();
+      }
+      const channel = await attempt.wait(this.#plugins.connect(signal), late => late.close());
+      lifetime.attach(channel);
       field(channel.serviceId);
-      let frame = readResponse(await channel.start(signal));
+      let frame = readResponse(await attempt.wait(channel.start(signal)));
       check();
       const reply = async (message: Reply) => {
         check();
         const request = { bytes: encode(frame.step, message) } as ConsentRequest;
-        frame = readResponse(await channel.exchange(request, signal));
+        const exchange = channel.exchange(request, signal);
+        // The final reply can report a committed recovery configuration change.
+        frame = readResponse(await (message.type === 'installed' ? exchange : attempt.wait(exchange)));
         return frame.message;
       };
 
@@ -82,7 +70,7 @@ class Client implements ConsentClient {
       const challenge = Object.freeze({ options: Object.freeze({
         challenge: device.challenge, rpId: device.rpId, userVerification: 'required',
       }) }) as unknown as LocalChallenge;
-      const assertion = await authenticator.authenticate(challenge, signal);
+      const assertion = await attempt.wait(authenticator.authenticate(challenge, signal));
       check();
       if (!assertion) throw new Stop('cancelled');
       const local = assertions.get(assertion);
@@ -96,9 +84,9 @@ class Client implements ConsentClient {
       const legacy = !credential.wrapper.startsWith('M2:');
       if (legacy) {
         if (credential.wrapper.includes(':') || !migration || !credential.migration) throw new Stop('denied');
-        if (!await migration.confirmKeyUpdate(signal)) throw new Stop('cancelled');
+        if (!await attempt.wait(migration.confirmKeyUpdate(signal))) throw new Stop('cancelled');
         check();
-        await migration.assertConsistent(opened.account, credential.wrapper);
+        await attempt.wait(migration.assertConsistent(opened.account, credential.wrapper));
         check();
       }
       const identity = await openMetadata(access, credential.wrapper, legacy);
@@ -107,7 +95,7 @@ class Client implements ConsentClient {
         check();
         const prompt = next.type === 'pin' ? { image: next.image }
           : { image: next.image, codeImage: next.codeImage };
-        const points = await prompts.keypad(next.type, prompt, signal);
+        const points = await attempt.wait(prompts.keypad(next.type, prompt, signal));
         check();
         if (!points) throw new Stop('cancelled');
         next = await reply({ type: 'clicks', clicks: points.map(({ x, y }) => ({ x, y })) });
@@ -116,37 +104,26 @@ class Client implements ConsentClient {
       check();
       data = await openDataKey(access, install.wrappedKey);
       access.fill(0);
-      keys = await SessionKeys.create(data, live);
+      await lifetime.install(data);
+      if (!sessionBridge) data.fill(0);
       const grant = expect(await reply({ type: 'installed' }), 'granted');
-      expiresAt = Date.now() + grant.lifetimeMs;
+      attempt.grant(grant.lifetimeMs);
       if (grant.recoveryRemoved) {
         if (!legacy || !migration) throw new Stop('denied');
-        await migration.recoveryRemoved();
+        await attempt.wait(migration.recoveryRemoved());
       }
       check();
-      if (sessionBridge) {
-        if (!channel.channelKey) throw new Stop('denied');
-        bridgeStarted = true;
-        try { await sessionBridge.startSession({ dataKey: data, channelKey: channel.channelKey }); }
-        finally { data.fill(0); }
-        check();
-        await sessionBridge.ensureReady();
-        check();
-      }
-      const remaining = expiresAt - Date.now();
-      if (remaining <= 0) throw new Stop('expired');
-      timer = setTimeout(close, remaining);
-      timer.unref?.();
-      channel.revoked?.addEventListener('abort', close, { once: true });
-      const session = Object.freeze({ keys, closed: lifetime.signal, close }) as unknown as ConsentSession;
+      if (sessionBridge) await lifetime.startBridge(sessionBridge, data);
+      const session = lifetime.publish();
       published = true;
       return { ok: true, session };
     } catch (error) {
-      return { ok: false, reason: signal.aborted ? 'cancelled' : error instanceof Stop ? error.reason : 'unavailable' };
+      const stop = signal.aborted ? signal.reason : error;
+      return { ok: false, reason: stop instanceof Stop ? stop.reason : 'unavailable' };
     } finally {
       access?.fill(0);
       data?.fill(0);
-      if (!published) close();
+      if (!published) void lifetime.close();
     }
   }
 }

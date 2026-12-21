@@ -29,3 +29,10 @@ connection.exchange(bootstrap, signal);
 connection.deployment;
 // @ts-expect-error Identity binding is mandatory and has no host-selected mode.
 connection.accountIdentification;
+
+import type { DeviceAuthenticator, LocalChallenge, RegistrationChallenge } from '@techsologic/consent-key-management/adapters';
+declare const device: DeviceAuthenticator, enrollment: RegistrationChallenge, login: LocalChallenge;
+// @ts-expect-error Local creation options must stay on the registration path.
+device.authenticate(enrollment, signal);
+// @ts-expect-error Authentication challenges cannot initiate registration.
+device.register(login, signal);

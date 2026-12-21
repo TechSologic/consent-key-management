@@ -85,6 +85,12 @@ The standard WebAuthn path now lives in src/webauthn.ts. The host repositories t
 
 Keep product-specific origin and paired-key policies in place until equivalent adapters are tested. The managed lib/security/pairedDeviceKey.ts and federated src/authz/webauthnProvider.ts also handle native device variants outside this standard path. Do not route those proofs through the standard verifier or change existing host origin lists to accommodate them.
 
+## Adapter and session ownership
+
+The shared DeviceAuthenticator supplies registration and sign-in. A registration challenge carries the local user ID. Authentication takes a separate challenge and returns an opaque assertion. Keep account provisioning on the registration path only.
+
+The internal Attempt class controls caller cancellation, channel revocation and the grant deadline. SessionLifetime owns key installation, worker readiness, publication and retirement. The lifetime ends synchronously for local key access. Its cleanup promise reports plugin completion. A bridge that requires worker acknowledgement must request and verify that acknowledgement itself. The host type checks do not prove worker acknowledgement or native controller replacement behavior.
+
 ## Validation and remaining work
 
 The managed client's `design/security-packages/components/consent.contract.ts`

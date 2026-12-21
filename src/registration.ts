@@ -1,4 +1,5 @@
-import type { ConsentRequest, RegistrationTransport, LocalChallenge, RegistrationPlugins } from './adapters.js';
+import { Attempt, Stop } from './attempt.js';
+import type { ConsentRequest, RegistrationTransport, RegistrationChallenge, RegistrationPlugins } from './adapters.js';
 import type { DeviceRegistrar, RegistrationResult } from './client.js';
 import { sealCredential } from './keys.js';
 import { encode, field, readResponse } from './protocol.js';
@@ -8,23 +9,26 @@ class Registrar implements DeviceRegistrar {
   readonly #plugins: RegistrationPlugins;
   constructor(plugins: RegistrationPlugins) { this.#plugins = plugins; }
 
-  async register(signal = new AbortController().signal): Promise<RegistrationResult> {
-    if (signal.aborted) return { ok: false, reason: 'cancelled' };
+  async register(caller = new AbortController().signal): Promise<RegistrationResult> {
+    if (caller.aborted) return { ok: false, reason: 'cancelled' };
     if (this.#busy) return { ok: false, reason: 'unavailable' };
     this.#busy = true;
+    const attempt = new Attempt(caller);
+    const { signal } = attempt;
     let connection: RegistrationTransport | undefined;
     try {
-      const channel = connection = await this.#plugins.connect(signal);
-      const check = () => { signal.throwIfAborted(); channel.revoked?.throwIfAborted(); };
+      const channel = connection = await attempt.wait(this.#plugins.connect(signal), late => late.close());
+      attempt.watch(channel.revoked);
+      const check = () => attempt.check();
       check();
       field(channel.serviceId);
-      const { step, message } = readResponse(await channel.startRegistration(signal));
+      const { step, message } = readResponse(await attempt.wait(channel.startRegistration(signal)));
       check();
       if (message.type === 'expired') return { ok: false, reason: 'expired' };
       if (message.type !== 'enroll' || message.rpId !== channel.relyingPartyId)
         return { ok: false, reason: 'denied' };
 
-      const access = await this.#plugins.provision(message.account, signal);
+      const access = await attempt.wait(this.#plugins.provision(message.account, signal), late => late?.fill(0));
       if (!access) return { ok: false, reason: 'denied' };
       let sealed;
       try { check(); sealed = await sealCredential(message.account, access); }
@@ -38,7 +42,8 @@ class Registrar implements DeviceRegistrar {
         authenticatorSelection: { residentKey: 'required', requireResidentKey: true, userVerification: 'required' },
         pubKeyCredParams: [-7, -8, -257].map(alg => ({ type: 'public-key', alg })),
       };
-      const result = await this.#plugins.create({ options } as unknown as LocalChallenge, signal);
+      const result = await attempt.wait(this.#plugins.authenticator.register(
+        { options } as unknown as RegistrationChallenge, signal));
       check();
       if (!result) return { ok: false, reason: 'cancelled' };
       const { id, rawId, response, type } = result;
@@ -50,8 +55,9 @@ class Registrar implements DeviceRegistrar {
       if (answer.type === 'registered') return { ok: true };
       return { ok: false, reason: answer.type === 'expired' ? 'expired' : 'denied' };
     } catch {
-      return { ok: false, reason: signal.aborted ? 'cancelled' : 'unavailable' };
+      return { ok: false, reason: signal.reason instanceof Stop ? signal.reason.reason : 'unavailable' };
     } finally {
+      attempt.dispose();
       try { connection?.close(); } catch { /* Never retry a possibly committed registration. */ }
       this.#busy = false;
     }
