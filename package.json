@@ -20,7 +20,8 @@
   },
   "files": [
     "dist",
-    "PROTOCOL.md"
+    "PROTOCOL.md",
+    "RECOVERY.md"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

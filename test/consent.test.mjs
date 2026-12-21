@@ -282,3 +282,34 @@ test('revoking a credential ends the live session and removes the active record'
   assert.deepEqual(await session.keys.encrypt('doc', encode('data')), fail('closed'));
   assert.equal(await f.server.revokeDevice('admin', id), false);
 });
+
+test('withdrawn enrollment authority during the device prompt prevents persistence', async () => {
+  const f = await fixture({ enroll: false });
+  const create = f.registration.create;
+  f.registration.create = async (challenge, signal) => {
+    const response = await create(challenge, signal);
+    f.policy.enrollment = async () => null;
+    return response;
+  };
+  assert.deepEqual(await f.registrar.register(), fail('denied'));
+  assert.equal(f.record.credentialId, '');
+  assert.deepEqual(f.events, ['close']);
+  assert.equal(f.pending.size, 0);
+});
+
+test('a registered device still needs fresh account authorization before receiving a session', async () => {
+  const f = await fixture({ enroll: false });
+  const finalize = f.policy.finalize;
+  f.policy.finalize = async () => ({ allowed: false });
+  assert.deepEqual(await f.registrar.register(), { ok: true });
+  assert.deepEqual(f.events, ['close']);
+  assert.deepEqual(await f.client.open(), fail('denied'));
+  assert.deepEqual(f.requests.map(r => r.type), ['attest', 'proof', 'identity', 'clicks', 'installed']);
+  f.policy.finalize = finalize;
+  const result = await f.client.open();
+  assert.ok(result.ok);
+  result.session.close();
+  const proofs = f.requests.filter(r => r.type === 'proof');
+  assert.equal(proofs.length, 2);
+  assert.notEqual(proofs[0].proof.clientDataJSON, proofs[1].proof.clientDataJSON);
+});

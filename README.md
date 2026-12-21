@@ -32,6 +32,8 @@ never include a server implementation. No platform-specific package builds.
 
 ## Registration and credential lifecycle
 
+See [Recovery boundaries](RECOVERY.md) for the managed and node state transitions, timing differences and the limits of reusing registration for account recovery.
+
 Trusted integration code configures the registrar and client once. Expose the resulting objects to application code.
 
 ```ts

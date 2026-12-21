@@ -79,6 +79,8 @@ The host derives channel identity and supplies credential, access, session and p
 
 ## Device integration
 
+The [recovery design review](RECOVERY.md) traces both host implementations through fresh sign-in and explains why recovery stays in the host.
+
 The standard WebAuthn path now lives in src/webauthn.ts. The host repositories translate existing credential IDs, COSE public keys, counters and encrypted credential data to DeviceCredential. The registration writer in src/keys.ts follows AuthWebauthnFlowService.encryptCredentialsObjectAndUpdateRegistrationOptions. The plugin provisions the access key only after independent local account authorization. The library clears the disposable copy before prompting.
 
 Keep product-specific origin and paired-key policies in place until equivalent adapters are tested. The managed lib/security/pairedDeviceKey.ts and federated src/authz/webauthnProvider.ts also handle native device variants outside this standard path. Do not route those proofs through the standard verifier or change existing host origin lists to accommodate them.
