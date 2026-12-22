@@ -3,7 +3,7 @@ import { encode, maxMessageBytes, readResponse, type Response } from './protocol
 
 export type ConsentGrant = Extract<Response, { type: 'granted' }>;
 
-/** Terminal v2 frame for hosts that retain their existing encrypted callback envelope. */
+/** Encode a terminal v2 grant for delivery inside an authenticated, encrypted callback. */
 export function encodeGrant(grant: Omit<ConsentGrant, 'type'>): string {
   const bytes = encode('end', { type: 'granted', wrappedKey: grant.wrappedKey,
     lifetimeMs: grant.lifetimeMs, recoveryRemoved: grant.recoveryRemoved });

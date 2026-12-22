@@ -4,9 +4,65 @@
 
 Use one version of `@techsologic/consent-key-management` across client and service. Import only the [public subpaths](README.md#public-exports). Each TypeScript example below is a separate module. Supply real adapters from the host. No example grants access by default.
 
-## Existing encrypted callbacks
+The examples use a document editor. Choose the [full exchange](#standalone-v2-pair) to let the library coordinate sign-in, or [encrypted callbacks](#encrypted-callbacks) to integrate with a sign-in flow your application controls.
 
-Use this path for UnoLock registered-device login (`AccessWebAuthn`). Keep the host's transport, prompts, persistence and session policy. Read [host integration](HOST-INTEGRATION.md) for the exact plugin calls and [security requirements](SECURITY.md) before implementing admission.
+## Standalone v2 pair
+
+For a new application using the full protocol, use the factories instead of translating individual callbacks. The client and service examples belong in separate bundles.
+
+```ts
+import { createConsentClient, type ClientPlugins } from '@techsologic/consent-key-management/adapters';
+import type { ConsentClient } from '@techsologic/consent-key-management/client';
+
+export function configure(plugins: ClientPlugins): ConsentClient {
+  return createConsentClient(plugins);
+}
+
+export async function readDocument(
+  client: ConsentClient, id: string, ciphertext: Uint8Array,
+  reportCleanupFailure: () => void, signal?: AbortSignal,
+) {
+  const opened = await client.open(signal);
+  if (!opened.ok) return opened;
+  try {
+    return await opened.session.keys.decrypt(id, ciphertext);
+  } finally {
+    const closed = await opened.session.close();
+    if (!closed.ok) reportCleanupFailure();
+  }
+}
+```
+
+Use ciphertext created by the standalone object codec with the same public object ID. The caller owns any returned plaintext. If the application has its own record or backup format, use its codec for those records.
+
+```ts
+import { createConsentServer, type ConsentServerOptions } from '@techsologic/consent-key-management/server';
+
+export function configureService(options: ConsentServerOptions) {
+  const server = createConsentServer(options);
+  return {
+    start: (channelId: string) => server.start(channelId),
+    reply: (channelId: string, bytes: Uint8Array) =>
+      server.handle({ channelId, bytes }),
+  };
+}
+```
+
+Derive `channelId` from the authenticated connection. Return `response.bytes` unchanged. Keep `status` on the service. Only `authorized` indicates a granted sign-in. Use a separate enrollment route for `startRegistration`.
+
+| Plugin | Host implementation |
+| --- | --- |
+| `connect`, `authenticator`, `prompts` | Create a fresh trusted transport, invoke the platform UI, return null on user cancellation. Supply `sessionBridge: null` only if no separate runtime exists. |
+| `credentials` | Look up enabled records, conditionally advance counters, insert and revoke against current enrollment authority. |
+| `sessions` | Store pending steps by channel and step. Atomically take each once across all service instances. Expire abandoned steps. |
+| `access` | Load the exact account and credential, check metadata, evaluate each prompt answer and throttle retries. |
+| `policy` | Implement `authorizeAndRelease` as one transaction. Configure independent enrollment and revocation permissions if supported. |
+
+See [standalone lifecycle](STANDALONE.md) and [wire messages](PROTOCOL.md). The checkout includes `demo/run.mjs` for the complete synthetic exchange and `test/examples.ts` for typed plugin composition.
+
+## Encrypted callbacks
+
+In this example the editor already has an encrypted request and response channel. The application owns each prompt and the service transaction. The library tracks one login from account selection through key installation. Read the [security requirements](SECURITY.md) before implementing admission.
 
 ```mermaid
 sequenceDiagram
@@ -27,7 +83,7 @@ sequenceDiagram
     end
     S->>R: Check admission and resolve migration
     alt Approved and final binding still current
-        S-->>C: Encrypted SUCCESS with consentGrant
+        S-->>C: Encrypted completion with terminal grant
         C->>C: Import CDMK and await worker if configured
     else Access denied
         S-->>C: End without a grant
@@ -87,61 +143,9 @@ export async function releaseForDevice(
 }
 ```
 
-This example shows ordering. The host must consume the flow once across concurrent requests, enforce live authorization and prevent stale reads. On other completions call `take(state, false, expected)` to clear the marker. On null, exception or failed commit, send no grant. Only after successful admission and persistence put the frame in encrypted `action.consentGrant`. Never put it in `action.result`. The [managed and node boundaries](HOST-INTEGRATION.md#terminal-grant) differ during migration.
+The host must consume the flow once across concurrent requests, enforce live authorization and prevent stale reads. For other completions call `take(state, false, expected)` to clear the marker. On null, exception or failed commit, send no grant.
 
-## Standalone v2 pair
-
-For a new application using the full protocol, use the factories instead of translating individual callbacks. The client and service examples belong in separate bundles.
-
-```ts
-import { createConsentClient, type ClientPlugins } from '@techsologic/consent-key-management/adapters';
-import type { ConsentClient } from '@techsologic/consent-key-management/client';
-
-export function configure(plugins: ClientPlugins): ConsentClient {
-  return createConsentClient(plugins);
-}
-
-export async function readDocument(
-  client: ConsentClient, id: string, ciphertext: Uint8Array,
-  reportCleanupFailure: () => void, signal?: AbortSignal,
-) {
-  const opened = await client.open(signal);
-  if (!opened.ok) return opened;
-  try {
-    return await opened.session.keys.decrypt(id, ciphertext);
-  } finally {
-    const closed = await opened.session.close();
-    if (!closed.ok) reportCleanupFailure();
-  }
-}
-```
-
-Use ciphertext created by the standalone object codec with the same public object ID. The caller owns any returned plaintext. For real product data keep the existing record and backup codecs.
-
-```ts
-import { createConsentServer, type ConsentServerOptions } from '@techsologic/consent-key-management/server';
-
-export function configureService(options: ConsentServerOptions) {
-  const server = createConsentServer(options);
-  return {
-    start: (channelId: string) => server.start(channelId),
-    reply: (channelId: string, bytes: Uint8Array) =>
-      server.handle({ channelId, bytes }),
-  };
-}
-```
-
-Derive `channelId` from the authenticated connection. Return `response.bytes` unchanged. Keep `status` on the service. Only `authorized` indicates a granted sign-in. Use a separate enrollment route for `startRegistration`.
-
-| Plugin | Host implementation |
-| --- | --- |
-| `connect`, `authenticator`, `prompts` | Create a fresh trusted transport, invoke the platform UI, return null on user cancellation. Supply `sessionBridge: null` only if no separate runtime exists. |
-| `credentials` | Look up enabled records, conditionally advance counters, insert and revoke against current enrollment authority. |
-| `sessions` | Store pending steps by channel and step. Atomically take each once across all service instances. Expire abandoned steps. |
-| `access` | Load the exact account and credential, check metadata, evaluate each prompt answer and throttle retries. |
-| `policy` | Implement `authorizeAndRelease` as one transaction. Configure independent enrollment and revocation permissions if supported. |
-
-See [standalone lifecycle](STANDALONE.md) and [wire messages](PROTOCOL.md). The checkout includes `demo/run.mjs` for the complete synthetic exchange and `test/examples.ts` for typed plugin composition.
+After admission and persistence succeed, send the frame in the encrypted completion message. The editor uses `action.consentGrant` as a dedicated field. The host chooses that field name and strips it before passing the rest of the message to the UI.
 
 ## Handling failures
 
@@ -156,4 +160,4 @@ These are opening and handoff results. Lower-level APIs differ. `DeviceCredentia
 
 ## Validate a change
 
-From the checkout run the [local tests and demo](README.md#run-locally). Run `npm run test:hosts` with sibling checkouts and their dependencies installed for native adapter comparisons. For changes to the grant path, exercise the host login, cancellation, expiry and logout in both deployments. Review [compatibility](COMPATIBILITY.md) before changing any serialized field. Follow [local packaging](HOST-INTEGRATION.md#local-package) for distribution.
+Run the [local demo](README.md#run-locally) and `npm test`. Exercise sign-in, cancellation, expiry and logout with your adapters. Review [compatibility](COMPATIBILITY.md) before changing a serialized field. See [Contributing](CONTRIBUTING.md) for packaging and integration checks.

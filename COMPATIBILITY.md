@@ -1,28 +1,48 @@
-# UnoLock data compatibility
+# Data formats and compatibility
 
-[Documentation](README.md) · [Architecture](ARCHITECTURE.md)
+[Documentation](README.md) · [Protocol](PROTOCOL.md) · [Architecture](ARCHITECTURE.md)
 
-Treat stored data, callback messages and package versions as separate compatibility decisions. A reader can open an old record even when its client cannot complete a newer login protocol.
+Version the application protocol, stored records and package APIs independently. For example, a client may read a saved credential yet still require an upgrade to understand the service's terminal grant.
 
-## Registered-device rollout
+## Stored data
 
-- The existing UnoLock flow requires a client and service that both support the [terminal grant](HOST-INTEGRATION.md#terminal-grant). Earlier clients expecting an intermediate `ClientDataKey` callback need updating. Never send both forms as a fallback.
-- The [standalone v2 protocol](PROTOCOL.md) replaces the earlier standalone exchange. Drain outstanding steps before changing protocols.
-- Test credential envelopes and metadata wrappers independently. A legacy credential does not imply that the metadata wrapper is legacy. Recovery and backup formats have separate owners.
-
-## Stored fields and host messages
-
-| Data | Preserve | Reference |
+| Material | Writer | Reader |
 | --- | --- | --- |
-| Device handle | Current 43-character Base64URL path and historical nested Base64 representation. Same decoded bytes. Local only. | UserHandleConverter |
-| Credential object | Legacy unprefixed Base64 with 16-byte IV and `G2:` Base64 with 12-byte IV. Preserve UTF-8 JSON field names. | decryptCredentialObject |
-| Server metadata key | Unprefixed legacy and `M2:` wrappers. Preserve counter followed by ciphertext, Base64, key selection and key derivation parameters. Reject unknown prefixes. Confirmation and final server commit still govern upgrade. | Key handling, access policy |
-| Client data master key | Existing Base64 AWS Encryption SDK message, key namespace `aes-namespace`, access keyring name `passphrase`, context `safeID=UnoLock` and `type=clientDataKey`. Preserve the subsequent content keyring name `clientDataKey`. | SafeCrypto |
-| Existing host callbacks (outside v2) | Preserve `state`, optional `exp`, exactly one of `u` or `e`, nonce, second-based time and exact callback names including `GetWebAuthnConnectonType`. Keep bootstrap and failure handling. Encrypted actions require `G2:` even though credential objects allow a legacy reader. | DTO, decoder, transport |
+| Device handle | Encode 32 random bytes as 43 unpadded Base64URL characters. | Also accepts a nested Base64 representation. Keep the handle on the device. |
+| Credential | Seal UTF-8 JSON with fields `id` and `pass`. Write `G2:` followed by standard Base64 of a 12-byte IV, ciphertext and 16-byte authentication tag. | Also accepts unprefixed Base64 with a 16-byte IV. Select this reader independently of the handle format. |
+| Metadata wrapper | Write `M2:` followed by standard Base64 of a 16-byte counter and ciphertext. | Unprefixed values use the legacy key. Reject unknown prefixes. Confirm the opened metadata with the service. |
+| Client data master key | Wrap the 32-byte key with the access keyring and serialize the AWS Encryption SDK message as Base64. | Check the encryption context before installing the content keyring. |
 
-The compatibility table describes existing UnoLock encodings. v2 has its own callback messages. The friendly public option names never become serialized keys. Preserve casing,
-omitted fields, explicit null semantics, byte order, padding, text encoding,
-context labels and authenticated bytes. Never normalize signed JSON. Preserve
-existing writer choices for older data, including when an update is allowed.
+## Interoperability constants
 
-Preserve existing encodings and reader rejection rules. Do not rewrite data on read. Before adopting an implementation, read historical samples with the new reader, read new outputs with supported old readers and test edit, reopen and rollback across versions. Compare recovered content and envelope rules for randomized ciphertext. Type checks alone cannot establish data compatibility.
+These strings identify formats and key purposes. They are case sensitive. Changing them for a different application can make stored data unreadable.
+
+| Use | Literal value |
+| --- | --- |
+| AWS raw AES key namespace | `aes-namespace` |
+| Access keyring name | `passphrase` |
+| Content keyring name | `clientDataKey` |
+| Wrapped master key context | `safeID=UnoLock`, `type=clientDataKey` |
+| Standalone document context | `safeID=UnoLock`, `type=consentObject`, `unolockObjectVersion=1` and the public `objectId` |
+| M2 HKDF salt, UTF-8 | `UnoLock SafeAccess key separation v1` |
+| M2 HKDF info, UTF-8 | `server metadata AES-256-CTR wrapper M2` |
+
+The optional [paired device extension](PROTOCOL.md#paired-device-extension) defines the native origin and signed enrollment fields. Preserve signed bytes, text encoding, padding, field casing and distinctions between missing and null values.
+
+## Migration
+
+Reading a credential does not authorize a rewrite. Before opening a legacy metadata wrapper, require service support, user approval and a successful consistency check. Only the service can commit a replacement. A lost response can follow a committed change. Reconcile the authoritative state before retrying.
+
+Exercise supported readers in both directions with synthetic samples. Test edit, reopen and rollback. For randomized ciphertext compare the recovered data and envelope rules. See `test/fixtures/synthetic-formats.json` and `test/consent.test.mjs` in a source checkout.
+
+## Upgrade notes for standalone integrations
+
+**Upgrading from 0.1.0-alpha.4** — Deploy matching v2 clients and services and drain or discard outstanding v1 steps. There is no fallback. Replace `AccessPolicy.finalize`, `PendingKeyUpdate` and `AccessRecord.releaseWrappedKey` with one `AccessPolicy.authorizeAndRelease` transaction. Move every key-access veto into or ahead of that transaction. Only a terminal grant carries the wrapped data key. Remove the `install` and `installed` exchange. Stored credentials, key wrappers and native v1 proofs keep their existing encodings.
+
+### Migrating from alpha.1
+
+Replace the server adapter’s `issuePad` and `checkPad` with `authorize`. Existing PIN callbacks and stored credential formats are unchanged. Deploy matching clients before enabling other prompt sequences. Finish or expire outstanding attempts before switching the session store to the new pending-step shape. The service must retain the pad kind with the ID.
+
+### Migrating from alpha.2
+
+Move `registrationPlugins.create` to `authenticator.register` and accept a `RegistrationChallenge`. Sign-in code can keep the existing `Authenticator` type. Worker startup and readiness now receive a signal. Invalidate pending work on shutdown, settle both operations, and make `closeSession` retryable. A plugin that never settles keeps that client unavailable. Use a single client per worker session owner. Existing callers can still close synchronously and ignore the cleanup result.

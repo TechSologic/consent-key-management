@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [Architecture](ARCHITECTURE.md)
 
-This is a standalone application protocol for a client and service that have already established a confidential, authenticated channel. Frames contain sensitive metadata. Never log them or send them over a bare socket. The demo passes bytes in process. The host owns service trust, channel setup, replay protection at the transport layer, rate limits, credential storage, application policy and session persistence. The package owns WebAuthn verification. Both endpoints of the standalone pair use these messages. Existing UnoLock hosts embed only the terminal grant in their [encrypted callback flow](HOST-INTEGRATION.md).
+This is a standalone application protocol for a client and service that have already established a confidential, authenticated channel. Frames contain sensitive metadata. Never log them or send them over a bare socket. The demo passes bytes in process. The host owns service trust, channel setup, replay protection at the transport layer, rate limits, credential storage, application policy and session persistence. The package owns WebAuthn verification. Both endpoints of the standalone pair use these messages. Applications with their own [encrypted callbacks](DEVELOPER.md#encrypted-callbacks) can embed the terminal grant separately.
 
 ## Device enrollment and removal
 
@@ -32,9 +32,23 @@ Servers with pairing enabled include numeric `pairedDeviceKeyVersion: 1` on devi
 | Native assertion | pairedDeviceKeyVersion equal to 1 | Verify with the previously stored paired key |
 | Primary passkey assertion | None | Use the original primary public key and counter |
 
-The enrollment object contains numeric version 1, publicKey and signature in unpadded Base64URL. The existing P-256 uncompressed public key representation is preserved. Omit signatureFormat for P1363 or set it to `der` for DER. The v1 enrollment proof binds the credential ID, native RP and registration challenge under the original host-specific purpose string. The two enrollment modes use different purposes. The server also verifies the WebAuthn registration. Native-only enrollment requires the existing single-device, none-attestation format.
+The enrollment proof carries numeric `version` 1, an uncompressed P-256 `publicKey` and a `signature`. Encode the key and signature as unpadded Base64URL. Omit `signatureFormat` for P1363 or set it to `der` for DER.
 
-The local provider returns pairing data beside the registration response. Its assertion marker lives inside the provider response alongside authenticatorData. The standalone callback encoder flattens only the fields above into the proof. The library keeps userHandle local. A native signature is verified with the dedicated v1 origin and the trusted native RP. The native origin must stay outside ordinary browser origins. Verify the current device record even when the primary sign counter has not changed. This extension does not define node administration, iOS-specific provider origin binding or hardware attestation.
+The signed enrollment message is the UTF-8 encoding of four strings joined by one LF byte (`0x0A`) in this order. There is no trailing newline.
+
+1. The purpose string for the enrollment mode, exactly as shown below.
+2. The trusted native relying party ID.
+3. The registration challenge as encoded on the wire.
+4. The credential ID as encoded on the wire.
+
+| Enrollment mode | Literal v1 purpose |
+| --- | --- |
+| Companion | `UnoLock device key enrollment v1` |
+| Native only | `UnoLock standalone device key enrollment v1` |
+
+The purpose strings and the native origin `unolock-paired://app` are protocol constants. Use the same values in every application that implements this extension. The server also verifies the WebAuthn registration. Native-only enrollment requires a single-device credential with attestation format `none`.
+
+The local provider returns pairing data beside the registration response. Its assertion marker lives inside the provider response alongside authenticatorData. The standalone callback encoder flattens only the fields above into the proof. The library keeps userHandle local. A native signature is verified with the dedicated v1 origin and the trusted native RP. The native origin must stay outside ordinary browser origins. Verify the current device record even when the primary sign counter has not changed. The host determines platform trust and any additional hardware attestation requirements.
 
 ## Encoding
 
@@ -75,4 +89,4 @@ Registration and authentication share a device adapter. The caller’s cancellat
 
 A denial or expiry can end any exchange. Cancel locally by aborting the opening operation. Plugins must honor the signal. A transport or storage failure must terminate the channel. Do not retry a pending write based on a missing acknowledgement. A migration can commit even if the grant is lost, expires in transit or local installation fails. Persist any required recovery notice with the change and reconcile with authoritative storage on reconnect. Local failure cannot undo a server commit or retract a delivered key.
 
-This protocol replaces the callback sequence for the standalone pair only. The managed and node wire codecs remain in their hosts. Stored data formats are versioned independently. See [data compatibility](COMPATIBILITY.md) for supported readers. Agent authorization and a Python implementation are separate future work.
+Applications that use their own callback protocol define their own outer messages. Stored formats are versioned independently. See [data compatibility](COMPATIBILITY.md) for readers and migration rules.

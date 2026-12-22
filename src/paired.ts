@@ -1,5 +1,4 @@
-// Adapted from managed lib/security/pairedDeviceKey.ts (25964c2).
-// The origin, v1 purpose strings and COSE encoding are existing interoperability requirements.
+// The v1 pairing protocol fixes the origin, signed purpose strings and COSE encoding.
 import { createPublicKey, verify } from 'node:crypto';
 import { isoCBOR } from '@simplewebauthn/server/helpers';
 

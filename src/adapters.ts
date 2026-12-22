@@ -78,7 +78,7 @@ export interface UserInteraction {
   keypad(kind: 'pin' | 'captcha', prompt: KeypadPrompt, signal: AbortSignal):
     Promise<readonly { x: number; y: number }[] | null>;
 }
-/** Only for services with existing wrapped keys requiring an approved upgrade. */
+/** Request approval and check consistency before upgrading a legacy metadata wrapper. */
 export interface KeyMigration extends MigrationGuard {
   confirmKeyUpdate(signal: AbortSignal): Promise<boolean>;
   /** Reflect a committed service change even if local startup later fails. */

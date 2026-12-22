@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [Architecture](ARCHITECTURE.md)
 
-Start with the [developer guide](DEVELOPER.md). These APIs run the full v2 exchange. For existing UnoLock callbacks see [host integration](HOST-INTEGRATION.md).
+Use the [developer guide](DEVELOPER.md#standalone-v2-pair) for client and service examples. This guide covers the v2 session lifecycle, enrollment, device providers and prompts.
 
 ## Application interface
 
@@ -41,7 +41,7 @@ Calling `session.close()` disables retained keys and aborts `session.closed` syn
 
 ## Registration and credential lifecycle
 
-See [Recovery boundaries](RECOVERY.md) for the managed and node state transitions, timing differences and the limits of reusing registration for account recovery.
+The host must authorize enrollment before a device can join an account. The registration API has no authority to decide who may recover an account.
 
 Trusted integration code configures the registrar and client once. Expose the resulting objects to application code.
 
@@ -71,17 +71,17 @@ The platform supplies credential creation and assertion prompts in WebAuthn JSON
 
 On the server, route enrollment to `startRegistration(channelId)` and sign-in to `start(channelId)`. Both continue through `handle(request)`. Only a final authorized sign-in can create an application session. Route an authorized device removal to `revokeDevice(channelId, credentialId)`. The host must supply independent enrollment and revocation policy decisions. Missing policy methods deny those operations.
 
-See the [host integration guide](HOST-INTEGRATION.md) for the server WebAuthn adapter and encrypted terminal grant. The package verifies responses using [SimpleWebAuthn](https://simplewebauthn.dev/docs/packages/server). CredentialRepository supplies find, advance, insert and revoke. Store COSE bytes losslessly, enforce the transactional conditions in the interface and propagate revocation to live channels. Supported device paths include discoverable WebAuthn passkeys, passkeys with a companion key and standalone native v1 credentials. Account creation, invitation authorization and recovery remain host responsibilities.
+The package verifies responses using [SimpleWebAuthn](https://simplewebauthn.dev/docs/packages/server). CredentialRepository supplies find, advance, insert and revoke. Store COSE bytes losslessly, enforce the transactional conditions in the interface and propagate revocation to live channels. Supported device paths include discoverable WebAuthn passkeys, passkeys with a companion key and standalone native v1 credentials. Account creation, invitation authorization and recovery remain host responsibilities.
 
 ## Paired native devices
 
-Pairing is opt-in. Configure `pairedDeviceRpId` on the server and on the trusted native channel. Managed uses its configured relying party. A node supplies the existing native relying party derived from its service identity. Keep platform support, endpoint selection, local signing and key storage in the host. Browser-only integrations can omit the option.
+Pairing is opt-in. Configure `pairedDeviceRpId` on the server and on the trusted native channel. Select the native relying party from trusted endpoint configuration. Keep platform support, endpoint selection, local signing and key storage in the host. Browser-only integrations can omit the option.
 
 The device plugin receives `challenge.pairedDevice` only when both sides support pairing. Use its version and trusted RP to select the local provider. Return the provider’s v1 proof during registration and use `readLocalAssertion` for sign-in. Never put the user handle in a service request. If pairing is required by product policy, the host must explicitly require a paired record before insertion. An ordinary passkey is still supported on a pairing-capable service.
 
-Persist the optional `pairedDeviceKey` beside the primary COSE public key and retain `deviceKeyOnlyVersion` for newly enrolled native-only records. A companion assertion leaves the primary counter unchanged. The repository must still check the current binding and active status. See [protocol details](PROTOCOL.md#paired-device-extension) and the [architecture review](ARCHITECTURE-REVIEW.md).
+Persist the optional `pairedDeviceKey` beside the primary COSE public key and retain `deviceKeyOnlyVersion` for newly enrolled native-only records. A companion assertion leaves the primary counter unchanged. The repository must still check the current binding and active status. See [protocol details](PROTOCOL.md#paired-device-extension).
 
-Run `npm test` for isolated tests. With the sibling managed client, managed server and federated node checkouts and their dependencies present, run `npm run test:hosts` for the adapter and verifier comparisons. Neither test suite requires a live account or a production service.
+Run `npm test` to exercise passkey, companion and native-only paths with synthetic devices.
 
 ## Server-selected prompts
 
@@ -109,26 +109,4 @@ trusted endpoint and policy, with no deployment or identity-mode flag.
 Applications without legacy keys can omit the migration plugin. A required
 upgrade without that plugin stops access. Applications without a separate
 runtime use `sessionBridge: null`. A bridge receives only local session material.
-Product-specific field names belong in the adapter. See the
-[UnoLock integration review](IMPLEMENTATION.md) for one concrete mapping.
-
-## Upgrade notes for standalone integrations
-
-**Upgrading from 0.1.0-alpha.4** — Deploy matching v2 clients and services and drain or discard outstanding v1 steps. There is no fallback. Replace `AccessPolicy.finalize`, `PendingKeyUpdate` and `AccessRecord.releaseWrappedKey` with one `AccessPolicy.authorizeAndRelease` transaction. Move every key-access veto into or ahead of that transaction. Only a terminal grant carries the wrapped data key. Remove the `install` and `installed` exchange. Stored credentials, key wrappers and native v1 proofs keep their existing encodings.
-
-### Migrating from alpha.1
-
-Replace the server adapter’s `issuePad` and `checkPad` with `authorize`. Existing PIN callbacks and stored credential formats are unchanged. Deploy matching clients before enabling other prompt sequences. Finish or expire outstanding attempts before switching the session store to the new pending-step shape. The service must retain the pad kind with the ID.
-
-### Migrating from alpha.2
-
-Move `registrationPlugins.create` to `authenticator.register` and accept a `RegistrationChallenge`. Sign-in code can keep the existing `Authenticator` type. Worker startup and readiness now receive a signal. Invalidate pending work on shutdown, settle both operations, and make `closeSession` retryable. A plugin that never settles keeps that client unavailable. Use a single client per worker session owner. Existing callers can still close synchronously and ignore the cleanup result.
-
-## Future CLI client
-
-The planned Python client for agent-mcp will share the protocol contract.
-Keep serialized messages independent of TypeScript classes, browser APIs and
-npm. Before implementing that client, document the agent flow separately and
-supply language-neutral synthetic fixtures for encoding, decoding and expected
-outcomes. A CLI must follow its own authorization policy. The standalone runtime
-covers device registration, registered-device access and revocation.
+Keep application field names in the adapter. See [data compatibility](COMPATIBILITY.md) when upgrading an integration.

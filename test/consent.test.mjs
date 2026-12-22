@@ -27,7 +27,7 @@ const migration = {
 };
 
 for (const legacy of [false, true]) {
-  test('fixed managed format samples, legacy=' + legacy, async () => {
+  test('credential and metadata fixtures open with the expected keys, legacy=' + legacy, async () => {
     const handle = legacy ? samples.oldHandle : samples.handle;
     assert.deepEqual(deviceBytes(handle), new Uint8Array(32).fill(251));
     const { account, access } = await openCredential(legacy ? samples.oldCredential : samples.credential, handle);

@@ -21,7 +21,7 @@ function selected() {
   return attempt;
 }
 
-test('a service grant round trips through the existing v2 client handoff', async () => {
+test('a v2 service grant completes exactly one client handoff', async () => {
   const client = selected();
   assert.equal(client.select('other'), false);
   assert.equal(client.beginMetadata(binding.account, binding.metadata).ok, true);
@@ -84,7 +84,7 @@ for (const field of ['account', 'credential', 'wrappedKey']) {
   });
 }
 
-test('managed remaining lifetime and committed migration outcome survive serialization', () => {
+test('the grant preserves the remaining lifetime and committed migration outcome', () => {
   const server = service();
   assert.equal(server.authorize(record), true);
   const short = { ...approved, lifetimeMs: 765, recoveryRemoved: true };

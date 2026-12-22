@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md)
 
-You can build, test and review the standalone library from this checkout. The managed and federated applications are optional integration targets. Use synthetic data throughout.
+You can build, test and review the standalone library from this checkout. Use synthetic data throughout.
 
 ## First run
 
@@ -19,7 +19,7 @@ npm run check:docs
 | `npm test` | Builds, checks the public declarations in separate browser and Node.js environments, and runs the local test suites. | Chromium headless shell for virtual WebAuthn |
 | `npm run check:docs` | Checks the planned archive, local guide links, export inventory and TypeScript examples. | Node and npm, no browser |
 | `npm run demo` | Enrolls a virtual device, opens a session, encrypts and reopens a sample, and verifies closure. | Chromium headless shell |
-| `npm run test:hosts` | Exercises managed and federated native adapters with synthetic devices. | Optional sibling checkouts with dependencies installed |
+| `npm run test:hosts` | Runs the optional [UnoLock integration example](HOST-INTEGRATION.md#local-package) against synthetic devices. | Optional sibling checkouts with dependencies installed |
 
 The demo runs a browser and a synthetic service in one process. Its transport intercepts the example origin. The fixture supplies a browser global for the SDK, fixed test data, a synthetic PIN pad and in-memory repositories. Do not copy its transcript capture, prompt logic or persistence into an application.
 
@@ -55,7 +55,7 @@ npm pack
 
 The second command writes a local archive. Install that file from a separate ESM project with `npm install /path/to/archive.tgz`, substituting its actual path. Import through the [listed subpaths](README.md#public-exports). The demo, tests and source checkout are separate from the installed archive. Do not commit local build outputs.
 
-For UnoLock integration, use the [host packaging instructions](HOST-INTEGRATION.md#local-package). An intentional distribution change needs a distinct version and the same archive in every consumer. The optional host suite expects sibling `client`, `server` and `unolock-federated-node-public` directories. It cannot establish live deployment behavior or physical-device assurance.
+Use a distinct package version when distributing a changed archive. Install the same archive on the client and service. The [integration example](HOST-INTEGRATION.md#local-package) describes the optional host comparison suite.
 
 ## Troubleshooting
 

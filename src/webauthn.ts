@@ -10,7 +10,7 @@ export interface DeviceCredential {
   /** Original COSE bytes, without converting to a platform key format. */
   readonly publicKey: Uint8Array;
   readonly counter: number;
-  /** Existing v1 public key encoding. Keep the primary COSE key and counter unchanged. */
+  /** Base64URL encoding of the uncompressed P-256 public key for v1 pairing. */
   readonly pairedDeviceKey?: string;
   readonly deviceKeyOnlyVersion?: 1;
   readonly credential: string;

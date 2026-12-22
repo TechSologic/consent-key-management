@@ -83,7 +83,7 @@ export type GrantRecord = Omit<AdmissionRecord, 'metadata'> & {
 
 export type GrantResult = { ok: true; frame: string } | { ok: false; reason: 'denied' | 'expired' };
 
-/** Only the marker crosses requests in the trusted host's existing state. */
+/** Store the readiness marker in trusted flow state. Create the attempt at final admission. */
 export class ServerConsentAttempt {
   #phase: 'pending' | 'authorized' | 'closed' = 'pending';
   #wrappedKey: string | undefined;
@@ -95,7 +95,7 @@ export class ServerConsentAttempt {
     return binding.account && binding.credential && binding.metadata ? 'defer' : 'denied';
   }
 
-  /** Consume the existing readiness flag even when a different flow finishes. */
+  /** Consume the readiness flag even when a different flow finishes. */
   static take(state: { terminalConsent?: true }, deviceLogin: boolean, binding: ConsentBinding) {
     const pending = state.terminalConsent === true;
     delete state.terminalConsent;

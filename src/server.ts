@@ -39,7 +39,7 @@ export interface PadAnswer {
 
 export interface AccessRecord extends Binding {
   readonly supportsMigration: boolean;
-  /** Existing service validates the control key and applicable account policy. */
+  /** Validate the submitted metadata key for this account and credential. */
   checkMetadata(metadata: string): Promise<boolean>;
   /** Called first with null, then once per answered prompt. Approval completes prompts only. */
   authorize(answer: PadAnswer | null): Promise<AuthorizationDecision>;

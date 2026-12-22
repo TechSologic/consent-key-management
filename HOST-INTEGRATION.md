@@ -1,8 +1,8 @@
-# Registered-device host integration
+# Application example — UnoLock
 
 [Documentation](README.md) · [Architecture](ARCHITECTURE.md)
 
-Use this guide with the [developer examples](DEVELOPER.md) and [security review](SECURITY.md). The section versions identify when each component arrived. The components ship together.
+UnoLock uses the library for registered-device access to an encrypted vault called a Safe. The managed service and the federated node both use [encrypted callbacks](DEVELOPER.md#encrypted-callbacks). Their adapters supply device prompts, storage, policy and worker startup. See [account recovery](RECOVERY.md) for decisions that stay in the application.
 
 The following source locations were checked against managed client `0222edc7`, managed server `b09f995` and federated node `33ea811b`. These are checkout references for reviewers.
 
@@ -13,17 +13,16 @@ The following source locations were checked against managed client `0222edc7`, m
 | Defer delivery for registered devices | `safe-server/lib/Flow/modules/clientDataKeyModule.ts` | `src/authz/clientDataKeyModule.ts` |
 | Authorize the record and issue the grant | `safe-server/lib/Flow/authzFlowHandler.ts` | `src/authz/authzFlowHandler.ts` |
 
-## Registered-device callback sequence (0.2.0-alpha.7)
+## Registered-device callback sequence
 
-The `/callbacks` entry point owns the shared transitions. The hosts map their
-existing encrypted callbacks to these methods. The alpha.7 transitions reuse the terminal grant introduced in alpha.2 and require no database migration. Clients that still expect an intermediate data key need a coordinated upgrade.
+The `/callbacks` entry point coordinates consent within UnoLock's encrypted callback channel. The application binds each step to its selected Safe and credential.
 
 | Event | Client | Server |
 | --- | --- | --- |
-| Start or replace | Cancel the previous attempt and create a fresh `ClientConsentAttempt`. | Verify the credential through the existing device provider. |
+| Start or replace | Cancel the previous attempt and create a fresh `ClientConsentAttempt`. | Verify the credential through the device provider. |
 | Account selection | Call `select` once, from the verified device record or the explicit selection callback. | Keep the verified credential and account binding in trusted flow state. |
-| Metadata request | Call `beginMetadata` before asynchronous work. For legacy values require the advertised upgrade, user approval and the existing consistency check. | Confirm the response and apply host policy, including PIN and invitation requirements. |
-| Metadata reply | Call `metadataOpened` after successful unwrap and before sending the reply. Drop late results. | After checking key availability, call `ServerConsentAttempt.prepare`. Only the existing `terminalConsent` boolean crosses requests. |
+| Metadata request | Call `beginMetadata` before asynchronous work. For legacy values require the advertised upgrade, user approval and the persistent consistency check. | Confirm the response and apply host policy, including PIN and invitation requirements. |
+| Metadata reply | Call `metadataOpened` after successful unwrap and before sending the reply. Drop late results. | After checking key availability, call `ServerConsentAttempt.prepare`. Save the `terminalConsent` readiness flag alongside the trusted binding. |
 | Final admission | Call `finish` once with the selected account and stripped terminal frame. | Call `take` to consume the marker. Call `authorize` with the approved record before migration, then `issue` with the final record and remaining lifetime after admission. |
 
 A readiness marker alone never authorizes delivery. The service still owns
@@ -31,25 +30,25 @@ its transaction or lock, access checks, wrapper migration and completion
 notices. Grant lifetime is capped at five minutes. Managed supplies the shorter
 remaining session time when applicable. A client accepts no intermediate
 data key on registered-device login. Expired account notices, creation, agent
-access and recovery retain their existing host-specific outcomes.
+access and recovery retain their host-specific outcomes.
 
-## Client keyring (0.2.0-alpha.6)
+## Client keyring
 
 Use one `ClientKeyring` from `@techsologic/consent-key-management/keyring` per
 client session. Both hosts extend it to retain their application methods.
-The browser entry point uses Web Crypto and the existing AWS Encryption SDK.
+The browser entry point uses Web Crypto and the AWS Encryption SDK.
 
 1. Pass an isolated 32-byte copy to `installAccessKey`. It consumes the bytes.
-   Existing recovery derivation stays in the application.
+   Recovery key derivation stays in the application.
 2. Use `decryptServerMetadataKeyForAuth` with the host's migration decision.
    The result is unconfirmed until the service accepts it. Never persist an
-   optional replacement outside the existing authorized migration flow.
+   optional replacement outside the authorized migration flow.
 3. After consent, use `unwrapAndSetClientDataMasterKey` with the wrapped grant.
    Creation uses `generateNewClientDataKey` and stores its returned envelope.
    A failed import must stop login. The host calls `wipe()` on teardown.
 4. The optional plugin opens a local cache from a nonextractable derivation
    key and consumes a temporary worker key copy during installation. Copy it
-   only for the duration of the existing bootstrap protocol. Key replacement
+   only for the duration of the bootstrap protocol. Key replacement
    invalidates dependent keys and closes any superseded cache.
 
 The access and data provider names remain `passphrase` and `clientDataKey`.
@@ -57,7 +56,7 @@ The namespace, encryption context, HKDF inputs, legacy reader and M2 writer
 stay compatible. Shared-space selection, worker transport, local storage,
 recovery decisions and session policy remain with the host.
 
-## Client grant handoff (0.2.0-alpha.5)
+## Client grant handoff
 
 Use a fresh `GrantHandoff` from `@techsologic/consent-key-management/handoff`
 for each terminal device login. Bind the callback to the selected account and
@@ -76,22 +75,19 @@ worker and checks readiness before returning success.
   Consume copies during startup. The library clears byte buffers on success,
   failure and late delivery. The host releases its references to crypto handles.
 - The grant deadline covers the handoff through worker readiness. Once it
-  succeeds the existing application session owns expiry, logout and worker
+  succeeds the application session owns expiry, logout and worker
   reconnection. Leaving the login view must not close that established session.
   The standalone consent client retains its own session expiry semantics.
 
-The v2 wire format, worker messages, PIN, recovery and account policies are
-unchanged. This client update works with the existing terminal-grant servers.
-
-## Client device credentials (0.2.0-alpha.4)
+## Client device credentials
 
 Both clients use `DeviceCredential` from `@techsologic/consent-key-management/device`.
-The browser and native plugins still select the authenticator, manage platform
-storage and return a WebAuthn JSON response. No plugin method changed.
+The browser and native plugins select the authenticator, manage platform
+storage and return a WebAuthn JSON response.
 
-1. Call `await DeviceCredential.create({ id, pass })` with the existing account
+1. Call `await DeviceCredential.create({ id, pass })` with the account
    identifier and Base64 access key. Give only the authenticator the returned
-   `handle` as `user.id`. Store the returned `credential` in the existing data field.
+   `handle` as `user.id`. Store the returned `credential` in the data field.
 2. Call `DeviceCredential.take(assertion.response)` before building a callback.
    It removes the local user handle in place and returns a one-use opener.
    On a null result stop and discard the assertion. Never forward it.
@@ -99,15 +95,14 @@ storage and return a WebAuthn JSON response. No plugin method changed.
    returned credential. Discard the opener on cancellation or transport failure
    with `opener.discard()`. Failures return null. Retry with a fresh assertion.
 
-New writes use the same 43-character Base64URL handle and G2 envelope with
+New writes use a 43-character Base64URL handle and G2 envelope with
 a 12-byte IV. Reads also support nested legacy handles and unprefixed packets
-with a 16-byte IV, independently. No record migration, client version negotiation
-or server callback change is required. PIN, recovery and session policy stay
-with the application.
+with a 16-byte IV, independently. The application controls PIN prompts,
+recovery and session policy.
 
-## Server device verification (0.2.0-alpha.3)
+## Server device verification
 
-The standalone server and both host adapters use `DeviceProofVerifier` from
+Both host adapters use `DeviceProofVerifier` from
 `@techsologic/consent-key-management/webauthn`. The adapter injects the host's
 SimpleWebAuthn functions. Each host selects trusted origins and relying parties,
 issues and consumes challenges, checks account and device eligibility, and
@@ -123,21 +118,13 @@ persists credentials and counters. Node administration stays in the node.
   verification and preserve the primary authenticator counter. Perform the
   conditional counter write even for an unchanged value.
 - The host adapter maps `InvalidDeviceProof` to its validation error. Provider
-  exceptions retain their identity so the existing user-verification prompt
+  exceptions retain their identity so the user-verification prompt
   can distinguish unavailable verification. The standalone API still returns
   its normal failure result.
 
-This stage changes no callback or storage fields. Both hosts continue to own
-PIN prompts, recovery and sessions. Run the adapter suite with matching
-package versions in all four host projects. Existing published builds using
-alpha.2 have only the grant integration below.
-
 ## Terminal grant
 
-Introduced in 0.2.0-alpha.2.
-
-Both hosts use `@techsologic/consent-key-management/grant` through their
-existing encrypted callback channel.
+The UnoLock envelope uses `state`, optional `exp`, and exactly one of `u` or `e`. Preserve the nonce, timestamps in seconds, bootstrap and failure handling, and exact callback names including `GetWebAuthnConnectonType`. Encrypted actions require `G2:` even when credential storage accepts older envelopes. These fields belong to the application transport.
 
 For `AccessWebAuthn`, the client data key step checks readiness without a
 callback. After authorization the service attaches the serialized grant as
@@ -145,7 +132,7 @@ callback. After authorization the service attaches the serialized grant as
 which carries application configuration. The client consumes the grant once,
 imports the key, starts the worker if present and proceeds to normal completion.
 It rejects the old intermediate key callback. Upgrade both sides together.
-Creation, recovery and agent callbacks keep their existing contracts.
+Creation, recovery and agent callbacks keep their contracts.
 
 The node uses its Safe access policy lock. Managed uses a transactional read
 of Safe, access and registration after conditional migration. Managed migration
@@ -154,6 +141,8 @@ handoff can therefore follow a committed change. Reconcile persisted recovery
 state before retrying. Durable replay of a missing notice remains host work.
 
 ## Local package
+
+The optional `npm run test:hosts` command compares the managed and federated adapters using synthetic devices. It requires sibling `client`, `server` and `unolock-federated-node-public` checkouts with their dependencies installed. Run it with the same package version in all four consumer projects.
 
 Run `npm test`, then `npm pack --pack-destination <directory>` once. Copy the same
 tarball into `vendor/` under each npm project (managed client, managed

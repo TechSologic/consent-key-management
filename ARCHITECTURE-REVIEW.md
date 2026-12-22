@@ -49,3 +49,7 @@ The original comparison used managed server 25964c2 and federated node c9e9f23. 
 | Account policy | Keep existing service checks, including device support checks and recovery transactions. A valid possession proof alone does not establish hardware provenance or authorize a transfer of control. |
 
 No production schema change, live credential operation or rollout is part of this review.
+
+## Source provenance
+
+The application contracts originated in the UnoLock managed client design under `design/security-packages` at `1726ffca037ec6f53696efd2a616294a36e98184`. The v1 pairing adapter in `src/paired.ts` was adapted from `lib/security/pairedDeviceKey.ts` at managed server revision `25964c2`. The synthetic native device in `test/fixtures/native-device.mjs` was adapted from the federated node fixture in `test/credentialChallengeReplay.test.ts` at `c9e9f23`.

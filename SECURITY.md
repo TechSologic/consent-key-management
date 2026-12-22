@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [Architecture](ARCHITECTURE.md)
 
-**Scope** — Registered-device consent and key management in `0.2.0-alpha.7`. This guide describes source behavior and the obligations of an integrating application. It does not certify a deployment. Start with [the flow diagram](DEVELOPER.md#existing-encrypted-callbacks) or the [standalone wire protocol](PROTOCOL.md).
+**Scope** — Registered-device consent and key management in `0.2.0-alpha.7`. This guide describes source behavior and the obligations of an integrating application. It does not certify a deployment. Start with [the flow diagram](DEVELOPER.md#encrypted-callbacks) or the [standalone wire protocol](PROTOCOL.md).
 
 **Reporting a concern?** Go directly to [private reporting](#diagnostics-and-reporting).
 
@@ -42,7 +42,7 @@ See [format compatibility](COMPATIBILITY.md) for the exact reader families. The 
 
 - Configure allowed origins and RP IDs from trusted host configuration. Bind the channel to the expected service before prompting. Never take the service identity from a callback body.
 - Require a fresh challenge and check the verified account and credential against current enabled storage. Keep paired-device RP selection in the trusted host. Persist the conditional counter check even when a companion proof leaves the primary counter unchanged.
-- Standalone `SessionStore.take` must atomically remove a step for the exact channel. In the existing callback path the host protects flow state and enforces single consumption across requests and replicas. Deleting a JavaScript property protects only that object.
+- Standalone `SessionStore.take` must atomically remove a step for the exact channel. In the callback path the host protects flow state and enforces single consumption across requests and replicas. Deleting a JavaScript property protects only that object.
 - Require separate policy authorization for enrollment and removal. Propagate revocation to active channels and workers. Removing a database record alone cannot stop an already running client.
 
 ### 2. Admission and key delivery
@@ -50,16 +50,16 @@ See [format compatibility](COMPATIBILITY.md) for the exact reader families. The 
 | Path | What the library checks | What the host must establish |
 | --- | --- | --- |
 | Standalone v2 | Checks proof, binding, metadata decision and prompt transitions. Validates the release result and migration outcome before encoding a grant. | In one `authorizeAndRelease` transaction recheck channel, RP, credential, account, revision, wrapper, deadline and all policy vetoes. Resolve migration and select the matching wrapped key. Return success only after commit. |
-| Existing callbacks | `prepare` checks field presence. `take` consumes the readiness marker. `authorize` compares account, credential and original metadata wrapper and captures the wrapped key. `issue` checks account, credential and wrapped key again, then limits the lifetime. | Supply original trusted state, verify live eligibility, enforce time and policy checks, validate any post-migration wrapper, and bind the final record to this attempt. Never let a failed write or admission return a frame. |
+| Application callbacks | `prepare` checks field presence. `take` consumes the readiness marker. `authorize` compares account, credential and original metadata wrapper and captures the wrapped key. `issue` checks account, credential and wrapped key again, then limits the lifetime. | Supply original trusted state, verify live eligibility, enforce time and policy checks, validate any post-migration wrapper, and bind the final record to this attempt. Never let a failed write or admission return a frame. |
 
 The serialized grant carries a wrapped key, relative lifetime and recovery removal flag. It has no account ID, credential ID or independent signature. Its authenticity, freshness and association with the login depend on the enclosing protected exchange. `readGrant` validates structure. It cannot establish authorization.
 
-For UnoLock, [host integration](HOST-INTEGRATION.md) describes the node policy lock and the managed final transactional read. Managed migration can commit before that read. If the read fails, withhold the key and reconcile recovery state on reconnect. Lost responses and failed local installs also require reconciliation. Never infer rollback from an absent session. Recovery eligibility, notifications, Lockout Guard and LegacyLink belong to the [application](RECOVERY.md).
+If the host commits a migration before its final admission check, a failed check must withhold the grant. Reconcile the stored recovery configuration on reconnect. A lost response or failed local install can also follow a committed change. The host owns recovery eligibility and notifications.
 
 ### 3. Time and teardown
 
 - Standalone defaults are 120,000 ms for an attempt and 300,000 ms for a granted session. The service enforces absolute deadlines independently of local timers. The standalone client starts its grant timer on receipt and includes worker startup.
-- `ServerConsentAttempt.issue` caps the callback grant at 300,000 ms. Managed supplies remaining session time. The callback handoff enforces its timer through readiness. After success the host owns ongoing expiry and logout. A relative lifetime cannot establish the age of a replayed frame.
+- `ServerConsentAttempt.issue` caps the callback grant at 300,000 ms. Supply the remaining authorized time if it is shorter. The callback handoff enforces its timer through readiness. After success the host owns ongoing expiry and logout. A relative lifetime cannot establish the age of a replayed frame.
 - Cancel superseded attempts. Scope import, rollback, bridge startup and shutdown to the same login. A late result must neither publish stale authority nor clear a newer session. Test worker failure after import.
 - Wipe the host keyring on teardown and await standalone session closure. Clearing owned buffers reduces exposure. JavaScript strings, provider internals, retained plaintext and other copies cannot be reliably erased by this package. Revocation cannot retract information already delivered.
 

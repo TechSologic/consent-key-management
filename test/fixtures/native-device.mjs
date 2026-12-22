@@ -1,5 +1,4 @@
-// Synthetic device for local interoperability tests only. Adapted from the native
-// fixture in the node's test/credentialChallengeReplay.test.ts (c9e9f23).
+// Synthetic device for local interoperability tests only.
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { isoCBOR } from '@simplewebauthn/server/helpers';
 import { readLocalAssertion } from '@techsologic/consent-key-management/adapters';

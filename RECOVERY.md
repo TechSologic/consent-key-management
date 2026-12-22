@@ -1,8 +1,8 @@
-# Where account recovery belongs
+# Application example — UnoLock account recovery
 
 [Documentation](README.md) · [Architecture](ARCHITECTURE.md)
 
-**Design decision for the standalone library** — Keep Lockout Guard and LegacyLink in the application. Reuse device enrollment and signed WebAuthn verification where the host can preserve its existing authorization rules. Leave the public interfaces unchanged. No new recovery package is needed for this integration.
+[UnoLock](HOST-INTEGRATION.md) uses Lockout Guard and LegacyLink to determine when an account holder or a designated recipient may replace devices. These rules belong to the application. After authorizing a replacement, the host can use the library to enroll and verify the new credential.
 
 The deciding question is who may replace the existing devices. Only the host knows the current Safe membership, inactivity history, authorization revision and consequences of replacing those devices. A verified passkey establishes device participation. The host must separately authorize the change in control.
 

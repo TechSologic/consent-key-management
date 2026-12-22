@@ -37,15 +37,15 @@ Arrows show collaboration. The service receives a proof and a metadata answer du
 
 ### Two ways to use one package
 
-| Decision | Standalone pair | Existing host callbacks |
+| Decision | Standalone pair | Application callbacks |
 | --- | --- | --- |
-| Who drives the conversation? | `ConsentClient` and `ConsentServer` run the [v2 exchange](PROTOCOL.md). | The host dispatches its own encrypted callbacks. [Typed transitions](HOST-INTEGRATION.md) guard registered-device access. |
+| Who drives the conversation? | `ConsentClient` and `ConsentServer` run the [v2 exchange](PROTOCOL.md). | The host dispatches its own encrypted callbacks. [Typed transitions](DEVELOPER.md#encrypted-callbacks) guard registered-device access. |
 | Who handles the device? | `DeviceAuthenticator` supplies platform responses. The server connects `DeviceProofVerifier` to SimpleWebAuthn. | Host adapters call `DeviceCredential` and `DeviceProofVerifier`, preserving platform behavior and provider errors. |
-| Who controls persistence? | Host implementations of `SessionStore`, `CredentialRepository`, `AccessRepository` and `AccessPolicy`. | The existing service controls its flow state, transaction or lock, and completion rules. |
-| What crosses the final boundary? | A v2 `granted` message after `authorizeAndRelease`. | A serialized v2 grant inside encrypted `SUCCESS`, after host admission. |
+| Who controls persistence? | Host implementations of `SessionStore`, `CredentialRepository`, `AccessRepository` and `AccessPolicy`. | The service controls its flow state, transaction or lock, and completion rules. |
+| What crosses the final boundary? | A v2 `granted` message after `authorizeAndRelease`. | A serialized v2 grant inside an encrypted completion message, after host admission. |
 | Who owns content access? | The application gets a `ConsentSession` with a scoped `KeyManager`. | The trusted host imports through `GrantHost` and manages its keyring and worker. |
 
-Choose one conversation for a login. The two paths share formats and verification code but do not exchange arbitrary intermediate messages. Managed and federated deployments use the right-hand column. The standalone demo uses the left.
+Choose one conversation for a login. The two paths share formats and verification code but do not exchange arbitrary intermediate messages. The demo runs the full v2 exchange.
 
 ### Source map
 
@@ -127,11 +127,11 @@ The relying party (RP) identifies the service for the credential. The host confi
 
 **Device variants.** A primary passkey can stand alone. A companion adds a separate verified public key. A native-only registration must bind the attested public key to the native key. The service advertises capability and the trusted local channel supplies the native RP. Enabling pairing leaves ordinary passkeys available unless host policy requires a paired credential. See the [paired proof contract](PROTOCOL.md#paired-device-extension).
 
-**Removal.** The service asks for separate revocation authority, looks up the exact credential and checks account and RP. The repository must atomically disable the credential and invalidate dependent sessions. The host must propagate that change to live channels and workers. Replacing all devices after a loss of access is an [account recovery decision](RECOVERY.md).
+**Removal.** The service asks for separate revocation authority, looks up the exact credential and checks account and RP. The repository must atomically disable the credential and invalidate dependent sessions. The host must propagate that change to live channels and workers. Replacing all devices after a loss of access is an account recovery decision for the application.
 
 ## Sign-in
 
-Follow `npm run demo` in a source checkout. It creates a synthetic account, registers a virtual authenticator and then opens a session. In this run the client sends `proof → identity → clicks`. An application can require a different prompt sequence. The [host diagram](DEVELOPER.md#existing-encrypted-callbacks) shows the corresponding callback path.
+Follow `npm run demo` in a source checkout. It creates a synthetic account, registers a virtual authenticator and then opens a session. In this run the client sends `proof → identity → clicks`. An application can require a different prompt sequence. The [host diagram](DEVELOPER.md#encrypted-callbacks) shows the corresponding callback path.
 
 ### What the standalone service remembers
 
@@ -154,7 +154,7 @@ An expired, missing or mismatched step cannot advance the exchange. A storage ex
 
 ## Callback state
 
-These two state machines apply to `ClientConsentAttempt` and `ServerConsentAttempt`. They describe a registered-device login inside an existing host. The state names map to `src/callbacks.ts`. Arrows show the successful path and principal failure paths.
+These two state machines apply to `ClientConsentAttempt` and `ServerConsentAttempt`. They describe a registered-device login inside a host application. The state names map to `src/callbacks.ts`. Arrows show the successful path and principal failure paths.
 
 ### Client
 
@@ -219,7 +219,7 @@ sequenceDiagram
     end
 ```
 
-| Lifetime | Standalone pair | Existing callbacks |
+| Lifetime | Standalone pair | Application callbacks |
 | --- | --- | --- |
 | Before release | Default attempt deadline of 120 seconds at the service | Host controls the flow deadline and policy lock or transaction. |
 | Through startup | Grant lifetime starts on receipt, default 300 seconds. | Service caps the handoff grant at 300 seconds. The host can supply less. |
@@ -236,7 +236,7 @@ Use these cases when reviewing a new integration. Each row identifies a point at
 | --- | --- | --- |
 | A prompt succeeds while the credential is revoked | The final live check denies release. No earlier message contains the wrapped CDMK. | Entire response sequence in `test/consent.test.mjs` and the host's transaction tests |
 | An account changes during a metadata prompt | Cancel or reject the old operation. Never forward an answer for the new account. | `test/callbacks.test.mjs` and the client's selection handler |
-| A migration commits, then the final read fails | Withhold the grant. Reload authoritative recovery state before retrying. | Managed final read in [host integration](HOST-INTEGRATION.md#terminal-grant) |
+| A migration commits, then the final read fails | Withhold the grant. Reload authoritative recovery state before retrying. | Host storage tests for committed migrations and failed admission |
 | The grant arrives but worker readiness times out | Suppress publication, discard the attempted import and close the worker. The service cannot undo delivery. | `test/handoff.test.mjs` |
 | Cache creation completes after a new login | Close the obsolete attachment without clearing the current keyring. | `test/client-keyring.test.mjs` |
 | Registration commits and the reply is lost | Reconcile registered devices before another enrollment. The local cancellation result cannot establish whether insertion occurred. | Host repository and transport integration tests |
@@ -249,9 +249,9 @@ Use these cases when reviewing a new integration. Each row identifies a point at
 | --- | --- | --- |
 | New browser or native provider | `DeviceAuthenticator` or the host's device adapter | Trust the configured endpoint. Preserve challenge binding, handle isolation and user cancellation. |
 | Another database or service replica | Host repositories and step store | Conditionally update active records and consume each pending step once across instances. |
-| New policy prompt | Service policy and client interaction plugin | Existing PIN and CAPTCHA use the current protocol. A new wire variant needs explicit compatibility planning. |
+| New policy prompt | Service policy and client interaction plugin | The protocol supports PIN and CAPTCHA prompts. A new wire variant needs explicit compatibility planning. |
 | A worker-free application | Standalone `sessionBridge: null` | Omit a worker only when the application has no separate runtime. A configured worker failure stops publication. |
-| Another language, including a future Python client | [Protocol](PROTOCOL.md), synthetic fixtures and cross-language tests | Agree on authorization scope and wire version first. A CLI needs its own channel, device and authorization model. No Python implementation ships here. |
+| A client in another language | [Protocol](PROTOCOL.md), synthetic fixtures and cross-language tests | Agree on authorization scope and wire version first. A CLI needs its own channel, device and authorization model. |
 | Different recovery rules, backups or shared spaces | Application services | Keep product policy, backup codecs and selection of content keys outside registered-device consent. |
 
 Continue with the [developer guide](DEVELOPER.md) to implement an adapter, the [security guide](SECURITY.md) to review one, or the [contributor guide](CONTRIBUTING.md) to change the library.

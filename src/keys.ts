@@ -20,7 +20,7 @@ async function metadataKey(access: Uint8Array<ArrayBuffer>, legacy: boolean) {
   return deriveMetadataKey(root);
 }
 
-// Only the service can confirm the control key. This preserves the existing wrapper formats.
+// The service must validate the metadata key after the client unwraps it.
 export async function openMetadata(access: Uint8Array<ArrayBuffer>, wrapper: string, upgrade: boolean) {
   const legacy = !wrapper.startsWith('M2:');
   if (legacy && (!upgrade || wrapper.includes(':'))) throw new Error('Unsupported metadata');
@@ -88,7 +88,7 @@ export class SessionKeys implements KeyManager {
   }
 }
 
-/** Same G2 JSON, IV and encoding as the existing client credential writer. */
+/** Seal the account ID and 32-byte access key in a G2 credential. Keep the returned handle local. */
 export async function sealCredential(account: string, access: Uint8Array) {
   if (access.length !== 32) throw new Error('Invalid provisioning key');
   return sealPacket(field(account), base64(access));

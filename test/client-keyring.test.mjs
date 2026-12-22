@@ -8,7 +8,7 @@ const access = () => new Uint8Array(32).fill(7);
 const data = () => new Uint8Array(32).fill(9);
 const metadata = 'synthetic server metadata';
 
-test('existing access key opens both metadata formats and the original data key', async () => {
+test('one access key opens both metadata formats and the wrapped data key', async () => {
   const keys = new ClientKeyring();
   const raw = access();
   await keys.installAccessKey(raw);

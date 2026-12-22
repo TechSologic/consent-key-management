@@ -50,11 +50,9 @@
     "SECURITY.md",
     "COMPATIBILITY.md",
     "STANDALONE.md",
-    "IMPLEMENTATION.md",
     "PROTOCOL.md",
     "HOST-INTEGRATION.md",
-    "RECOVERY.md",
-    "ARCHITECTURE-REVIEW.md"
+    "RECOVERY.md"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

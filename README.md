@@ -1,12 +1,12 @@
 # Consent and Key Management
 
-A TypeScript library for applications that need **device verification, user consent and service authorization before a client can open encrypted data**.
+`@techsologic/consent-key-management` is a TypeScript library for applications that need **device verification, user consent and service authorization before a client can open encrypted data**.
 
 A document editor is a simple example. The user signs in with a registered device. The service evaluates account policy and any required prompts. Only then does it return the wrapped client data master key (CDMK). The editor can use a session to open a document locally. When the session closes, the retained key manager refuses further operations.
 
 [Run the demo](#run-locally) · [Architecture](ARCHITECTURE.md) · [Develop](DEVELOPER.md) · [Review security](SECURITY.md) · [Contribute](CONTRIBUTING.md) · [AGPL-3.0-only](LICENSE)
 
-**Project status** — Prerelease. The package is marked private in npm. Work from a checkout or a locally built archive. The examples use synthetic accounts and require no UnoLock service or cloud credentials.
+**Project status** — Prerelease. The package is marked private in npm. Work from a checkout or a locally built archive. The demo runs locally with synthetic accounts. You can try it without a cloud account or a running service.
 
 ## Run locally
 
@@ -40,13 +40,18 @@ This test forces the final policy decision to deny access. It verifies that the 
 | Goal | Guide |
 | --- | --- |
 | Understand the components, key hierarchy and state machines | [Architecture](ARCHITECTURE.md) |
-| Integrate an existing client and service, including managed and federated UnoLock | [Developer guide](DEVELOPER.md) and [host callbacks](HOST-INTEGRATION.md) |
+| Add consent to a document editor or another application | [Developer guide](DEVELOPER.md) |
 | Build a new client and service that speak the full v2 protocol | [Standalone integration](STANDALONE.md) and [wire specification](PROTOCOL.md) |
 | Review trust boundaries, key release, failure cases and regression tests | [Security guide](SECURITY.md) |
 | Run tests, build a local archive or prepare a change | [Contributing](CONTRIBUTING.md) |
-| Change readers, writers or migration behavior | [Data compatibility](COMPATIBILITY.md) and [recovery boundaries](RECOVERY.md) |
+| Embed consent in an application protocol | [Encrypted callbacks](DEVELOPER.md#encrypted-callbacks) |
+| Change readers, writers or migration behavior | [Data compatibility](COMPATIBILITY.md) |
 
-UnoLock uses the same package on both sides of both deployments. Its existing encrypted callback transport carries a terminal v2 grant. The standalone pair runs the full v2 conversation. Sharing a grant format does not make the two transports interchangeable.
+## Choose an integration
+
+For a new application, start with `createConsentClient` and `createConsentServer`. Add `createDeviceRegistrar` for enrollment. The library coordinates these exchanges over a channel you supply. Your application controls the prompts, persistence and policy.
+
+If your application already coordinates sign-in, use the callback components to validate transitions and deliver a terminal grant through your encrypted channel. The two integrations share a grant format. Each owns its own message sequence.
 
 ## Public exports
 
@@ -54,23 +59,16 @@ Import by subpath. There is no root export. Keep server modules out of browser b
 
 | Suffix | Consumer | Main contract |
 | --- | --- | --- |
-| `/callbacks` | Both hosts | `ClientConsentAttempt`, `ServerConsentAttempt` for existing callback flows |
+| `/client` | Standalone application | Types for registration, sessions, key operations and results |
+| `/adapters` | Standalone client integration | `createDeviceRegistrar`, `createConsentClient`, `readLocalAssertion` and plugins |
+| `/server` | Standalone service | `createConsentServer`, policy and repository contracts |
+| `/callbacks` | Client and service | `ClientConsentAttempt`, `ServerConsentAttempt` for callback flows |
 | `/device` | Client | `DeviceCredential` for local handle and credential envelope handling |
 | `/webauthn` | Service | `DeviceProofVerifier` with host-supplied verification functions |
 | `/keyring` | Client | `ClientKeyring` for access keys, metadata wrappers and the CDMK |
 | `/grant` | Both | `encodeGrant`, `readGrant` for the terminal frame |
 | `/handoff` | Client | `GrantHandoff`, `GrantHost` for key import and optional worker readiness |
-| `/client` | Standalone application | Types for registration, sessions, key operations and results |
-| `/adapters` | Standalone client integration | `createDeviceRegistrar`, `createConsentClient`, `readLocalAssertion` and plugins |
-| `/server` | Standalone service | `createConsentServer`, policy and repository contracts |
 
-## Review history
+## Application example
 
-[Architecture review](ARCHITECTURE-REVIEW.md) and [implementation mapping](IMPLEMENTATION.md) record earlier design decisions. Use the current guides above for integration. The repository contains the demo, source and tests. The npm archive includes the guides and compiled declarations.
-
-## Origin
-
-Extracted from the UnoLock managed client design at commit
-`1726ffca037ec6f53696efd2a616294a36e98184` in `design/security-packages`.
-That repository retains the managed integration tests and fixed synthetic samples.
-This repository owns the standalone runtime and its public contracts.
+[UnoLock](HOST-INTEGRATION.md) uses the callback components in its managed and self-hosted services. The example shows how an application can keep its own storage, recovery rules and worker lifecycle.

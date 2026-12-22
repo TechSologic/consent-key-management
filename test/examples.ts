@@ -51,7 +51,7 @@ export function authenticatorPlugin(
   };
 }
 
-// The same composition works with any trusted service and no worker or legacy data.
+// A document editor can run without a worker or legacy key migration.
 export function createEditorClient(
   connect: ClientPlugins['connect'],
   authenticator: Authenticator,
