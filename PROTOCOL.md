@@ -1,5 +1,7 @@
 # Registered-device consent v2
 
+[Documentation](README.md) · [Architecture](ARCHITECTURE.md)
+
 This is a standalone application protocol for a client and service that have already established a confidential, authenticated channel. Frames contain sensitive metadata. Never log them or send them over a bare socket. The demo passes bytes in process. The host owns service trust, channel setup, replay protection at the transport layer, rate limits, credential storage, application policy and session persistence. The package owns WebAuthn verification. Both endpoints of the standalone pair use these messages. Existing UnoLock hosts embed only the terminal grant in their [encrypted callback flow](HOST-INTEGRATION.md).
 
 ## Device enrollment and removal

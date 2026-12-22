@@ -1,5 +1,7 @@
 # Standalone v2 integration
 
+[Documentation](README.md) · [Architecture](ARCHITECTURE.md)
+
 Start with the [developer guide](DEVELOPER.md). These APIs run the full v2 exchange. For existing UnoLock callbacks see [host integration](HOST-INTEGRATION.md).
 
 ## Application interface
@@ -8,14 +10,21 @@ The application receives a configured ConsentClient (`/client`) object.
 Opening a session requires no knowledge of the platform, transport or key formats.
 
 ```ts
-const result = await client.open();
-if (!result.ok) return showOutcome(result.reason);
+import type { ConsentClient, ConsentSession } from '@techsologic/consent-key-management/client';
 
-try {
-  await useSession(result.session);
-} finally {
-  const cleanup = await result.session.close();
-  if (!cleanup.ok) showOutcome(cleanup.reason);
+export async function withSession(
+  client: ConsentClient,
+  useSession: (session: ConsentSession) => Promise<void>,
+  showOutcome: (reason: string) => void,
+) {
+  const result = await client.open();
+  if (!result.ok) return showOutcome(result.reason);
+  try {
+    await useSession(result.session);
+  } finally {
+    const cleanup = await result.session.close();
+    if (!cleanup.ok) showOutcome(cleanup.reason);
+  }
 }
 ```
 
@@ -37,13 +46,24 @@ See [Recovery boundaries](RECOVERY.md) for the managed and node state transition
 Trusted integration code configures the registrar and client once. Expose the resulting objects to application code.
 
 ```ts
-const registrar = createDeviceRegistrar({ ...registrationPlugins, authenticator });
-const client = createConsentClient({ ...clientPlugins, authenticator });
-const registration = await registrar.register(signal);
-if (!registration.ok) return registration.reason;
-// Open separately when the user requests access.
-return client.open(signal);
+import {
+  createDeviceRegistrar, createConsentClient,
+  type RegistrationPlugins, type ClientPlugins, type DeviceAuthenticator,
+} from '@techsologic/consent-key-management/adapters';
+
+export function configure(
+  authenticator: DeviceAuthenticator,
+  registration: Omit<RegistrationPlugins, 'authenticator'>,
+  access: Omit<ClientPlugins, 'authenticator'>,
+) {
+  return {
+    registrar: createDeviceRegistrar({ ...registration, authenticator }),
+    client: createConsentClient({ ...access, authenticator }),
+  };
+}
 ```
+
+Call `registrar.register(signal)` only for an authorized enrollment. Check `result.ok`. Later, when the user requests access, call `client.open(signal)` separately.
 
 Use one `DeviceAuthenticator` for both operations. Its `register` method receives local creation options and returns the platform’s JSON registration response. Its `authenticate` method passes the JSON assertion through `readLocalAssertion(challenge, response)`. Each entry point requires only its own method. The two challenges have distinct types. Never send creation options or the local assertion object over the channel.
 

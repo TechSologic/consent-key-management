@@ -1,6 +1,10 @@
 # Security review guide
 
+[Documentation](README.md) · [Architecture](ARCHITECTURE.md)
+
 **Scope** — Registered-device consent and key management in `0.2.0-alpha.7`. This guide describes source behavior and the obligations of an integrating application. It does not certify a deployment. Start with [the flow diagram](DEVELOPER.md#existing-encrypted-callbacks) or the [standalone wire protocol](PROTOCOL.md).
+
+**Reporting a concern?** Go directly to [private reporting](#diagnostics-and-reporting).
 
 ## What must hold
 
@@ -77,4 +81,10 @@ For a host rollout, separately verify concurrent admission and revocation agains
 
 Record only the release version, integration path, coarse phase, sanitized outcome and an unrelated correlation ID. Exclude request and response bodies, credentials, identifiers, grant frames, prompt images and coordinates, metadata, worker payloads and raw provider exceptions from telemetry and crash reports.
 
-Report concerns privately to the package maintainers through the project's private development channel. Include the affected version, host path, expected and observed outcome, and a minimal synthetic regression case. Do not attach live account data, secrets or unredacted traces.
+Keep suspected security issues out of public issues, discussions and pull requests.
+
+1. Use this repository's private vulnerability reporting option if it is available.
+2. If it is unavailable, email [support@unolock.com](mailto:support@unolock.com) with the subject `Consent and Key Management security report`. Include only the package version and a request for a private reporting channel in the initial message.
+3. Once a private channel is agreed, include the affected integration path, expected and observed behavior, and a minimal synthetic regression case. Never include real credentials, encryption keys, live account data or unredacted traces.
+
+The review evidence above describes this prerelease. It does not establish a support period for other versions or certify any host deployment.

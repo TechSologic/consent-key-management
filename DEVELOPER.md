@@ -1,5 +1,7 @@
 # Developer guide
 
+[Documentation](README.md) · [Architecture](ARCHITECTURE.md)
+
 Use one version of `@techsologic/consent-key-management` across client and service. Import only the [public subpaths](README.md#public-exports). Each TypeScript example below is a separate module. Supply real adapters from the host. No example grants access by default.
 
 ## Existing encrypted callbacks

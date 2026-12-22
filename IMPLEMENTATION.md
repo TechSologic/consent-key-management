@@ -1,5 +1,7 @@
 # Normal Safe access • implementation review
 
+[Documentation](README.md) · [Architecture](ARCHITECTURE.md)
+
 > Historical review. For current integration behavior see [host callbacks](HOST-INTEGRATION.md) and the [security guide](SECURITY.md).
 
 **Decision:** keep the application API small and extract behind the existing

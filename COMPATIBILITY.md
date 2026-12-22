@@ -1,5 +1,7 @@
 # UnoLock data compatibility
 
+[Documentation](README.md) · [Architecture](ARCHITECTURE.md)
+
 Treat stored data, callback messages and package versions as separate compatibility decisions. A reader can open an old record even when its client cannot complete a newer login protocol.
 
 ## Registered-device rollout

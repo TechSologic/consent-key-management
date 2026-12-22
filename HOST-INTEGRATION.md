@@ -1,5 +1,7 @@
 # Registered-device host integration
 
+[Documentation](README.md) · [Architecture](ARCHITECTURE.md)
+
 Use this guide with the [developer examples](DEVELOPER.md) and [security review](SECURITY.md). The section versions identify when each component arrived. The components ship together.
 
 The following source locations were checked against managed client `0222edc7`, managed server `b09f995` and federated node `33ea811b`. These are checkout references for reviewers.

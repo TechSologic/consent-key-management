@@ -1,5 +1,7 @@
 # Where account recovery belongs
 
+[Documentation](README.md) · [Architecture](ARCHITECTURE.md)
+
 **Design decision for the standalone library** — Keep Lockout Guard and LegacyLink in the application. Reuse device enrollment and signed WebAuthn verification where the host can preserve its existing authorization rules. Leave the public interfaces unchanged. No new recovery package is needed for this integration.
 
 The deciding question is who may replace the existing devices. Only the host knows the current Safe membership, inactivity history, authorization revision and consequences of replacing those devices. A verified passkey establishes device participation. The host must separately authorize the change in control.
