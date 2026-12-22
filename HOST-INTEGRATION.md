@@ -1,5 +1,29 @@
 # Registered-device integration trial
 
+## Client keyring (0.2.0-alpha.6)
+
+Use one `ClientKeyring` from `@techsologic/consent-key-management/keyring` per
+client session. Both hosts extend it to retain their application methods.
+The browser entry point uses Web Crypto and the existing AWS Encryption SDK.
+
+1. Pass an isolated 32-byte copy to `installAccessKey`. It consumes the bytes.
+   Existing recovery derivation stays in the application.
+2. Use `decryptServerMetadataKeyForAuth` with the host's migration decision.
+   The result is unconfirmed until the service accepts it. Never persist an
+   optional replacement outside the existing authorized migration flow.
+3. After consent, use `unwrapAndSetClientDataMasterKey` with the wrapped grant.
+   Creation uses `generateNewClientDataKey` and stores its returned envelope.
+   A failed import must stop login. The host calls `wipe()` on teardown.
+4. The optional plugin opens a local cache from a nonextractable derivation
+   key and consumes a temporary worker key copy during installation. Copy it
+   only for the duration of the existing bootstrap protocol. Key replacement
+   invalidates dependent keys and closes any superseded cache.
+
+The access and data provider names remain `passphrase` and `clientDataKey`.
+The namespace, encryption context, HKDF inputs, legacy reader and M2 writer
+stay compatible. Shared-space selection, worker transport, local storage,
+recovery decisions and session policy remain with the host.
+
 ## Client grant handoff (0.2.0-alpha.5)
 
 Use a fresh `GrantHandoff` from `@techsologic/consent-key-management/handoff`

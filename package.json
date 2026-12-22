@@ -1,6 +1,6 @@
 {
   "name": "@techsologic/consent-key-management",
-  "version": "0.2.0-alpha.5",
+  "version": "0.2.0-alpha.6",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
@@ -24,6 +24,10 @@
     "./handoff": {
       "types": "./dist/handoff.d.ts",
       "default": "./dist/handoff.js"
+    },
+    "./keyring": {
+      "types": "./dist/client-keyring.d.ts",
+      "default": "./dist/client-keyring.js"
     },
     "./grant": {
       "types": "./dist/grant.d.ts",

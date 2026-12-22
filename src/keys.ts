@@ -1,11 +1,8 @@
 import { deviceBytes, openPacket, sealPacket } from './device-packet.js';
-import { buildClient, CommitmentPolicy, RawAesKeyringWebCrypto as Ring,
-  RawAesWrappingSuiteIdentifier } from '@aws-crypto/client-browser';
+import type { RawAesKeyringWebCrypto as Ring } from '@aws-crypto/client-browser';
 import { field } from './protocol.js';
-
-const codec = buildClient(CommitmentPolicy.REQUIRE_ENCRYPT_REQUIRE_DECRYPT);
-const wrappingSuite = RawAesWrappingSuiteIdentifier.AES256_GCM_IV12_TAG16_NO_PADDING;
-import { base64, bytes, decode, utf8 } from './encoding.js';
+import { base64, bytes, decode } from './encoding.js';
+import { accessLabel, codec, dataLabel, deriveMetadataKey, ring, unwrapMetadata, wrapMetadata } from './keyring-material.js';
 
 export { deviceBytes };
 
@@ -20,11 +17,7 @@ export async function openCredential(envelope: string, handle: string) {
 async function metadataKey(access: Uint8Array<ArrayBuffer>, legacy: boolean) {
   if (legacy) return crypto.subtle.importKey('raw', access, 'AES-CTR', false, ['decrypt']);
   const root = await crypto.subtle.importKey('raw', access, 'HKDF', false, ['deriveKey']);
-  return crypto.subtle.deriveKey({
-    name: 'HKDF', hash: 'SHA-256',
-    salt: utf8.encode('UnoLock SafeAccess key separation v1'),
-    info: utf8.encode('server metadata AES-256-CTR wrapper M2'),
-  }, root, { name: 'AES-CTR', length: 256 }, false, ['encrypt', 'decrypt']);
+  return deriveMetadataKey(root);
 }
 
 // Only the service can confirm the control key. This preserves the existing wrapper formats.
@@ -33,30 +26,16 @@ export async function openMetadata(access: Uint8Array<ArrayBuffer>, wrapper: str
   if (legacy && (!upgrade || wrapper.includes(':'))) throw new Error('Unsupported metadata');
   const raw = bytes(legacy ? wrapper : wrapper.slice(3));
   const key = await metadataKey(access, legacy);
-  const plain = new Uint8Array(await crypto.subtle.decrypt(
-    { name: 'AES-CTR', counter: raw.subarray(0, 16), length: 64 }, key, raw.subarray(16)));
+  const plain = await unwrapMetadata(key, raw);
   try {
     const metadata = decode(plain);
     if (!legacy) return { metadata };
-    const counter = crypto.getRandomValues(new Uint8Array(16));
-    const ciphertext = await crypto.subtle.encrypt({ name: 'AES-CTR', counter, length: 64 },
-      await metadataKey(access, false), plain);
-    const combined = new Uint8Array(16 + ciphertext.byteLength);
-    combined.set(counter);
-    combined.set(new Uint8Array(ciphertext), 16);
-    return { metadata, replacement: 'M2:' + base64(combined) };
+    return { metadata, replacement: await wrapMetadata(await metadataKey(access, false), plain) };
   } finally { plain.fill(0); }
 }
 
-async function ring(raw: Uint8Array, keyName: string) {
-  const copy = Uint8Array.from(raw);
-  try {
-    const masterKey = await Ring.importCryptoKey(copy, wrappingSuite);
-    return new Ring({ keyName, keyNamespace: 'aes-namespace', wrappingSuite, masterKey });
-  } finally { copy.fill(0); }
-}
 export async function openDataKey(access: Uint8Array, envelope: string) {
-  const { plaintext, messageHeader } = await codec.decrypt(await ring(access, 'passphrase'), bytes(envelope));
+  const { plaintext, messageHeader } = await codec.decrypt(await ring(access, accessLabel), bytes(envelope));
   try {
     const ctx = messageHeader.encryptionContext;
     if (ctx.safeID !== 'UnoLock' || ctx.type !== 'clientDataKey' || plaintext.length !== 32)
@@ -78,7 +57,7 @@ export class SessionKeys implements KeyManager {
   #live: () => boolean;
   private constructor(key: Ring, live: () => boolean) { this.#ring = key; this.#live = live; }
   static async create(raw: Uint8Array, live: () => boolean) {
-    return new SessionKeys(await ring(raw, 'clientDataKey'), live);
+    return new SessionKeys(await ring(raw, dataLabel), live);
   }
   close() { this.#ring = null; }
   async encrypt(objectId: string, plaintext: Uint8Array): Promise<KeyResult> {
