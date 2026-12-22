@@ -1,5 +1,26 @@
 # Registered-device integration trial
 
+## Registered-device callback sequence (0.2.0-alpha.7)
+
+The `/callbacks` entry point owns the shared transitions. The hosts map their
+existing encrypted callbacks to these methods. No wire field or database
+migration is required.
+
+| Event | Client | Server |
+| --- | --- | --- |
+| Start or replace | Cancel the previous attempt and create a fresh `ClientConsentAttempt`. | Verify the credential through the existing device provider. |
+| Account selection | Call `select` once, from the verified device record or the explicit selection callback. | Keep the verified credential and account binding in trusted flow state. |
+| Metadata request | Call `beginMetadata` before asynchronous work. For legacy values require the advertised upgrade, user approval and the existing consistency check. | Confirm the response and apply host policy, including PIN and invitation requirements. |
+| Metadata reply | Call `metadataOpened` after successful unwrap and before sending the reply. Drop late results. | After checking key availability, call `ServerConsentAttempt.prepare`. Only the existing `terminalConsent` boolean crosses requests. |
+| Final admission | Call `finish` once with the selected account and stripped terminal frame. | Call `take` to consume the marker. Call `authorize` with the approved record before migration, then `issue` with the final record and remaining lifetime after admission. |
+
+A readiness marker alone never authorizes delivery. The service still owns
+its transaction or lock, access checks, wrapper migration and completion
+notices. Grant lifetime is capped at five minutes. Managed supplies the shorter
+remaining session time when applicable. A client accepts no intermediate
+data key on registered-device login. Expired account notices, creation, agent
+access and recovery retain their existing host-specific outcomes.
+
 ## Client keyring (0.2.0-alpha.6)
 
 Use one `ClientKeyring` from `@techsologic/consent-key-management/keyring` per

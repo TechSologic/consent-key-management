@@ -1,6 +1,6 @@
 {
   "name": "@techsologic/consent-key-management",
-  "version": "0.2.0-alpha.6",
+  "version": "0.2.0-alpha.7",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
@@ -28,6 +28,10 @@
     "./keyring": {
       "types": "./dist/client-keyring.d.ts",
       "default": "./dist/client-keyring.js"
+    },
+    "./callbacks": {
+      "types": "./dist/callbacks.d.ts",
+      "default": "./dist/callbacks.js"
     },
     "./grant": {
       "types": "./dist/grant.d.ts",
