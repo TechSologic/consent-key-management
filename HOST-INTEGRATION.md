@@ -4,7 +4,7 @@
 
 UnoLock uses the library for registered-device access to an encrypted vault called a Safe. The managed service and the federated node both use [encrypted callbacks](DEVELOPER.md#encrypted-callbacks). Their adapters supply device prompts, storage, policy and worker startup. See [account recovery](RECOVERY.md) for decisions that stay in the application.
 
-The following source locations were checked against managed client `0222edc7`, managed server `b09f995` and federated node `33ea811b`. These are checkout references for reviewers.
+Use these paths to trace the callback flow in each application.
 
 | Responsibility | Managed | Federated node |
 | --- | --- | --- |
@@ -46,10 +46,15 @@ The browser entry point uses Web Crypto and the AWS Encryption SDK.
 3. After consent, use `unwrapAndSetClientDataMasterKey` with the wrapped grant.
    Creation uses `generateNewClientDataKey` and stores its returned envelope.
    A failed import must stop login. The host calls `wipe()` on teardown.
-4. The optional plugin opens a local cache from a nonextractable derivation
-   key and consumes a temporary worker key copy during installation. Copy it
-   only for the duration of the bootstrap protocol. Key replacement
-   invalidates dependent keys and closes any superseded cache.
+4. A plugin can open a local cache from a nonextractable derivation key.
+   For worker support, implement both `prepareWorkerKey` and `clearWorkerKey`.
+   The old `cacheWorkerKey` hook is rejected. During preparation, import a
+   nonextractable key or wrap the borrowed bytes without publishing anything.
+   Return a synchronous function that stores the prepared handle or envelope.
+   The keyring calls it only while the import is current. Never retain the
+   borrowed bytes or queue a later write from the commit function.
+   Invalidate any separate worker operations in `clearWorkerKey` and clear
+   the published value synchronously on replacement or logout.
 
 The access and data provider names remain `passphrase` and `clientDataKey`.
 The namespace, encryption context, HKDF inputs, legacy reader and M2 writer

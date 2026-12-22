@@ -7,7 +7,8 @@ export interface KeyringAttachment { close(): void }
 /** Optional trusted host integrations. The worker receives a borrowed copy. */
 export interface KeyringPlugins<T extends KeyringAttachment = KeyringAttachment> {
   openCache?(root: CryptoKey): Promise<T | undefined>;
-  cacheWorkerKey?(data: Uint8Array): Promise<void>;
+  /** Prepare without publishing. Return a synchronous commit that stores only a protected key. */
+  prepareWorkerKey?(data: Uint8Array): Promise<() => undefined>;
   clearWorkerKey?(): void;
   clearDependentKeys?(): void;
 }
@@ -21,13 +22,33 @@ export class ClientKeyring<T extends KeyringAttachment = KeyringAttachment> {
   private serverMetadataKey: CryptoKey | undefined;
   initialized = false;
 
-  constructor(private readonly plugins: KeyringPlugins<T> = {}) {}
+  #pendingWorkerKey: Uint8Array | undefined;
+
+  constructor(private readonly plugins: KeyringPlugins<T> = {}) {
+    if ('cacheWorkerKey' in plugins) throw new Error('Replace cacheWorkerKey with prepareWorkerKey');
+    if (plugins.prepareWorkerKey && !plugins.clearWorkerKey) throw new Error('Worker key cleanup required');
+  }
+
+  private invalidateOperation(): symbol {
+    if (this.#pendingWorkerKey?.byteLength) this.#pendingWorkerKey.fill(0);
+    this.#pendingWorkerKey = undefined;
+    this.keyringOperation = Symbol();
+    return this.keyringOperation;
+  }
 
   protected beginKeyringOperation(): symbol {
-    const operation = this.keyringOperation = Symbol();
+    const operation = this.invalidateOperation();
     const previous = this.attachment;
     this.attachment = undefined;
-    try { previous?.close(); } finally { this.plugins.clearWorkerKey?.(); }
+    try {
+      try { previous?.close(); } finally { this.plugins.clearWorkerKey?.(); }
+    } catch (error) {
+      if (operation === this.keyringOperation) {
+        this.forgetKeys();
+        this.plugins.clearDependentKeys?.();
+      }
+      throw error;
+    }
     return operation;
   }
 
@@ -36,15 +57,19 @@ export class ClientKeyring<T extends KeyringAttachment = KeyringAttachment> {
   }
 
   wipe(): void {
-    this.keyringOperation = Symbol();
+    this.invalidateOperation();
     this.clearDefault();
   }
 
-  private clearDefault(): void {
+  private forgetKeys(): void {
     this.keyring = undefined;
     this.keyringMasterKey = undefined;
     this.serverMetadataKey = undefined;
     this.initialized = false;
+  }
+
+  private clearDefault(): void {
+    this.forgetKeys();
     const previous = this.attachment;
     this.attachment = undefined;
     try { previous?.close(); } finally {
@@ -115,18 +140,27 @@ export class ClientKeyring<T extends KeyringAttachment = KeyringAttachment> {
       this.assertKeyringOperation(operation);
       newMasterKey = await this.decryptClientDataMasterKey(wrappedClientDataKey);
       this.assertKeyringOperation(operation);
-      if (this.plugins.cacheWorkerKey) bootstrapCopy = Uint8Array.from(newMasterKey);
+      if (this.plugins.prepareWorkerKey) {
+        bootstrapCopy = Uint8Array.from(newMasterKey);
+        this.#pendingWorkerKey = bootstrapCopy;
+      }
       await this.initKeyring(newMasterKey, dataLabel, operation);
       this.assertKeyringOperation(operation);
-      if (bootstrapCopy) await this.plugins.cacheWorkerKey?.(bootstrapCopy);
-      this.assertKeyringOperation(operation);
+      if (bootstrapCopy) {
+        const commit = await this.plugins.prepareWorkerKey!(bootstrapCopy);
+        bootstrapCopy.fill(0);
+        this.assertKeyringOperation(operation);
+        commit();
+        this.assertKeyringOperation(operation);
+      }
     } catch (error) {
       // A failed worker cache must not leave a half-installed data key.
       if (operation === this.keyringOperation && this.initialized && bootstrapCopy) this.clearDefault();
       throw error;
     } finally {
       newMasterKey?.fill(0);
-      bootstrapCopy?.fill(0);
+      if (bootstrapCopy?.byteLength) bootstrapCopy.fill(0);
+      if (this.#pendingWorkerKey === bootstrapCopy) this.#pendingWorkerKey = undefined;
     }
   }
 

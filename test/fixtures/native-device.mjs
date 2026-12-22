@@ -46,9 +46,9 @@ export function nativeDevice({ standalone, der, browser }) {
       return { ...registration, pairedDeviceKey: { version: 1, publicKey: encoded,
         signature: b64(signature), ...(der ? { signatureFormat: 'der' } : {}) } };
     },
-    assertion(challenge) {
+    assertion(challenge, flags = 0x05) {
       const data = clientData('webauthn.get', challenge.options.challenge);
-      const auth = Buffer.concat([hash(challenge.pairedDevice.relyingPartyId), Buffer.from([5]), Buffer.alloc(4)]);
+      const auth = Buffer.concat([hash(challenge.pairedDevice.relyingPartyId), Buffer.from([flags]), Buffer.alloc(4)]);
       return { type: 'public-key', id, rawId: id, response: {
         userHandle: handle, pairedDeviceKeyVersion: 1,
         clientDataJSON: b64(data), authenticatorData: b64(auth),

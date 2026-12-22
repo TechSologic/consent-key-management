@@ -35,14 +35,8 @@ Reading a credential does not authorize a rewrite. Before opening a legacy metad
 
 Exercise supported readers in both directions with synthetic samples. Test edit, reopen and rollback. For randomized ciphertext compare the recovered data and envelope rules. See `test/fixtures/synthetic-formats.json` and `test/consent.test.mjs` in a source checkout.
 
-## Upgrade notes for standalone integrations
+## Standalone protocol compatibility
 
-**Upgrading from 0.1.0-alpha.4** — Deploy matching v2 clients and services and drain or discard outstanding v1 steps. There is no fallback. Replace `AccessPolicy.finalize`, `PendingKeyUpdate` and `AccessRecord.releaseWrappedKey` with one `AccessPolicy.authorizeAndRelease` transaction. Move every key-access veto into or ahead of that transaction. Only a terminal grant carries the wrapped data key. Remove the `install` and `installed` exchange. Stored credentials, key wrappers and native v1 proofs keep their existing encodings.
-
-### Migrating from alpha.1
-
-Replace the server adapter’s `issuePad` and `checkPad` with `authorize`. Existing PIN callbacks and stored credential formats are unchanged. Deploy matching clients before enabling other prompt sequences. Finish or expire outstanding attempts before switching the session store to the new pending-step shape. The service must retain the pad kind with the ID.
-
-### Migrating from alpha.2
-
-Move `registrationPlugins.create` to `authenticator.register` and accept a `RegistrationChallenge`. Sign-in code can keep the existing `Authenticator` type. Worker startup and readiness now receive a signal. Invalidate pending work on shutdown, settle both operations, and make `closeSession` retryable. A plugin that never settles keeps that client unavailable. Use a single client per worker session owner. Existing callers can still close synchronously and ignore the cleanup result.
+Use matching [protocol v2](PROTOCOL.md) peers. Finish or expire outstanding
+attempts before a protocol change. Reject unsupported exchanges. Keep the
+paired-device proof version independent of the application protocol version.

@@ -6,9 +6,9 @@
 
 The deciding question is who may replace the existing devices. Only the host knows the current Safe membership, inactivity history, authorization revision and consequences of replacing those devices. A verified passkey establishes device participation. The host must separately authorize the change in control.
 
-This review covers account access. Restoring a node from a backup is a separate operation. The legacy metadata wrapper reader and its migration guard handle stored formats. Neither implements LegacyLink.
+This example covers account access. Restoring a node from a backup is a separate operation. The legacy metadata wrapper reader and its migration guard handle stored formats. Neither implements LegacyLink.
 
-## Observed state transitions
+## Account state transitions
 
 Both products use a Guard access record and an optional linked LegacyLink record. Guard is for owner lockout. LegacyLink provides delayed succession. The diagrams show normal operation outside test mode. The two links have independent identities. A recipient does not need to complete Guard recovery before using an eligible LegacyLink.
 
@@ -60,7 +60,7 @@ The clients distinguish Guard and LegacyLink messages and prepare the replacemen
 
 If both host adapters need independent verification of a pending replacement, first test reuse of the existing internal WebAuthn verifier behind a narrow device-proof interface. Its result would identify the verified device only. Keep link parsing, recovery secrets, timers, test mode, notification rules, key rewrapping orchestration and the conversion transaction out of the public consent API. Do not add a generic recover method or put a recovery flag on ordinary sessions.
 
-## Differences to resolve before switching hosts
+## Host timing and activity rules
 
 ### LegacyLink deadline
 
@@ -79,7 +79,7 @@ Recommend the full additive interval for both hosts because it matches the confi
 
 ### Which activity resets the clock
 
-Managed AccessWebAuthn updates Guard after the client data key step and before later checks including expiry and token generation. Node performs its update in the completion handler before a final authority reload. Neither location alone proves that an unsuccessful attempt leaves the clock unchanged. Verify the persisted activity stamp after cancellation, a late policy denial, a failed worker handoff and two owner visits within one second. Decide explicitly which server event counts as owner activity. Preserve the existing ordering until both hosts agree.
+Managed AccessWebAuthn updates Guard after the client data key step and before later checks including expiry and token generation. Node performs its update in the completion handler before a final authority reload. Neither location alone proves that an unsuccessful attempt leaves the clock unchanged. Verify the persisted activity stamp after cancellation, a late policy denial, a failed worker handoff and two owner visits within one second. Decide explicitly which server event counts as owner activity. Document the reset event in each deployment.
 
 ## Integration acceptance criteria
 
@@ -89,13 +89,9 @@ Managed AccessWebAuthn updates Guard after the client data key step and before l
 - Test mode must leave existing device membership intact. A completed conversion must leave one administrative device and no second setup prompt.
 - Keep metadata migration separate. Check deferred migration, committed recovery removal and the notice after local handoff failure.
 
-## Evidence and limits
+## Verification scope
 
-Source review used managed server 25964c2, managed client e75f4ca0, federated node and bundled client c9e9f23, and consent library 30f1bce.
-
-- Managed paths under server/safe-server include handlers/guardQueuer.ts, handlers/guardPusher.ts, lib/Flow/flows.ts, lib/Flow/modules/{updateGuardAccessTime,getSafeAccessIDModule,generateTokenModule}.ts, lib/Flow/authzFlowHandler.ts, lib/Api/{accessLink,alternatAccessLimitLink}.ts and services/dynamoDB.ts.
-- Node paths include src/authz/{guardAccess,authzFlowHandler,authzModule}.ts and the DAO conversion implementations.
-- Both clients use src/app/components/auth/authz.component.ts and services/{auth-outcome,auth-webauthn-orchestration,auth-webauthn-flow}.service.ts under that component directory.
-- Library contracts and execution order are in src/{adapters,registration,webauthn,server,runtime}.ts.
-
-The focused host suites cover managed Guard queuing, updates, conversion and token issuance, node timing, preparation, conversion and notifications, and both clients’ outcomes and device orchestration. The standalone tests exercise enrollment withdrawal and fresh authorization with a virtual authenticator. These are separate test runs. An end-to-end recovery through the extracted package remains untested.
+Exercise the complete recovery flow on each host with synthetic accounts.
+Check the durable device list, notification state and ability to sign in
+with the replacement credential. A standalone enrollment test covers only
+the registration and sign-in steps.

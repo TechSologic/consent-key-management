@@ -1,6 +1,6 @@
 {
   "name": "@techsologic/consent-key-management",
-  "version": "0.2.0-alpha.7",
+  "version": "0.2.0-alpha.10",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
@@ -45,6 +45,8 @@
   "files": [
     "dist",
     "ARCHITECTURE.md",
+    "ARCHITECTURE-REVIEW.md",
+    "IMPLEMENTATION.md",
     "CONTRIBUTING.md",
     "DEVELOPER.md",
     "SECURITY.md",
@@ -68,9 +70,9 @@
     "typescript": "5.9.3"
   },
   "dependencies": {
-    "@aws-crypto/client-browser": "4.2.4",
-    "@aws-crypto/raw-aes-keyring-browser": "4.2.4",
-    "@simplewebauthn/server": "13.3.3"
+    "@aws-crypto/client-browser": "5.0.2",
+    "@aws-crypto/raw-aes-keyring-browser": "5.0.2",
+    "@simplewebauthn/server": "14.2.1"
   },
   "description": "Three-party consent and session-scoped key management"
 }

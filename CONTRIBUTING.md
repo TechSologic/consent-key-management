@@ -4,6 +4,11 @@
 
 You can build, test and review the standalone library from this checkout. Use synthetic data throughout.
 
+Describe the current contract and how to verify it. Keep implementation history,
+prior review decisions and superseded APIs in version control. Document each
+supported data format and its acceptance rules in [Compatibility](COMPATIBILITY.md).
+See the [implementation map](IMPLEMENTATION.md) and [dependency policy](SECURITY.md#dependency-updates).
+
 ## First run
 
 Use a current Node.js 24.x release with npm. The documentation and host checks use the disposable temporary directory API. Run the commands in [Run locally](README.md#run-locally) to install the locked dependencies, install the matching Chromium headless shell and exercise the sample document. Then run the following checks.

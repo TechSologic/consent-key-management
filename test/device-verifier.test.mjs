@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { verifyAuthenticationResponse } from '@simplewebauthn/server';
+import { nativeDevice } from './fixtures/native-device.mjs';
 import { DeviceProofVerifier, InvalidDeviceProof } from '@techsologic/consent-key-management/webauthn';
 
 const options = {
@@ -8,6 +10,35 @@ const options = {
   response: { id: 'primary', rawId: 'primary', response: {} },
 };
 const companion = { ...options, response: { ...options.response, pairedDeviceKey: {} } };
+
+test('paired assertions require both presence and verification regardless of advanced FIDO options', async () => {
+  const device = nativeDevice({ standalone: true });
+  const challenge = { options: { challenge: options.expectedChallenge, user: { id: 'local' } },
+    pairedDevice: { relyingPartyId: options.expectedRPID } };
+  const { id } = await device.register(challenge);
+  const verifier = new DeviceProofVerifier({ verifyAuthenticationResponse });
+  const input = flags => {
+    const response = device.assertion(challenge, flags);
+    delete response.response.userHandle;
+    return { ...options, response, credential: { id, counter: 37 } };
+  };
+  const presentOnly = input(0x01);
+  const verifiedOnly = input(0x04);
+  const both = input(0x05);
+  for (const advancedFIDOConfig of [undefined, {}, { userVerification: 'preferred' },
+    { userVerification: 'discouraged' }, { userVerification: 'required' }]) {
+    const check = assertion => verifier.authenticate({ ...assertion, advancedFIDOConfig }, device.publicKey);
+    const result = await check(both);
+    assert.equal(result.verified, true);
+    assert.equal(result.authenticationInfo.newCounter, 37);
+    await assert.rejects(check(presentOnly), /verification required/i);
+    await assert.rejects(check(verifiedOnly), /not present/i);
+  }
+  const inconsistent = new DeviceProofVerifier({
+    async verifyAuthenticationResponse() { return { verified: true, authenticationInfo: { userVerified: false } }; },
+  });
+  await assert.rejects(inconsistent.authenticate(both, device.publicKey), InvalidDeviceProof);
+});
 
 test('ordinary passkeys use the configured provider and retain host preferences', async () => {
   const calls = [];

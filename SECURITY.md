@@ -2,15 +2,28 @@
 
 [Documentation](README.md) · [Architecture](ARCHITECTURE.md)
 
-**Scope** — Registered-device consent and key management in `0.2.0-alpha.7`. This guide describes source behavior and the obligations of an integrating application. It does not certify a deployment. Start with [the flow diagram](DEVELOPER.md#encrypted-callbacks) or the [standalone wire protocol](PROTOCOL.md).
+**Scope** — Registered-device consent and key management. This guide describes source behavior and the obligations of an integrating application. It does not certify a deployment. Start with [the flow diagram](DEVELOPER.md#encrypted-callbacks) or the [standalone wire protocol](PROTOCOL.md).
 
 **Reporting a concern?** Go directly to [private reporting](#diagnostics-and-reporting).
+
+## Dependency updates
+
+Pin direct dependencies to reviewed versions. Use the committed lockfile with
+`npm ci` for repeatable builds. Check for new stable releases weekly and review
+security updates promptly. Review release notes, runtime requirements and
+changes to transitive dependencies before updating the manifest and lockfile
+together. Run the library tests and verify registration and sign-in with both
+existing and new credentials before distributing a new build.
+
+Consumers resolve their own dependency trees. Check each host lockfile for
+the intended verifier version, test the packed library with the host adapters
+and record the package integrity hash with the release evidence.
 
 ## What must hold
 
 A denied registered-device attempt must never receive the wrapped client data master key (CDMK), even transiently. A client that already holds the access key may be able to unwrap it immediately. Checking only whether the UI opened a session misses this failure.
 
-An earlier audit found that the standalone client could decrypt the CDMK before the service's final decision. The v2 service now waits for `AccessPolicy.authorizeAndRelease` before sending a grant. The regression test in `test/consent.test.mjs` checks the **entire response transcript** on final denial. For each host, also verify its own encrypted callbacks and storage decisions. Passing the standalone test alone cannot establish host behavior.
+The standalone service waits for `AccessPolicy.authorizeAndRelease` before sending a grant. The regression test in `test/consent.test.mjs` checks the **entire response transcript** on final denial. For each host, also verify its own encrypted callbacks and storage decisions. Passing the standalone test alone cannot establish host behavior.
 
 ### Three roles in consent
 
@@ -40,6 +53,7 @@ See [format compatibility](COMPATIBILITY.md) for the exact reader families. The 
 
 ### 1. Identity and replay
 
+- Paired assertions always require user presence and verification. The verifier drops advanced FIDO overrides for this path and checks the provider's verification result. Ordinary passkeys retain the host's settings.
 - Configure allowed origins and RP IDs from trusted host configuration. Bind the channel to the expected service before prompting. Never take the service identity from a callback body.
 - Require a fresh challenge and check the verified account and credential against current enabled storage. Keep paired-device RP selection in the trusted host. Persist the conditional counter check even when a companion proof leaves the primary counter unchanged.
 - Standalone `SessionStore.take` must atomically remove a step for the exact channel. In the callback path the host protects flow state and enforces single consumption across requests and replicas. Deleting a JavaScript property protects only that object.
@@ -87,4 +101,4 @@ Keep suspected security issues out of public issues, discussions and pull reques
 2. If it is unavailable, email [support@unolock.com](mailto:support@unolock.com) with the subject `Consent and Key Management security report`. Include only the package version and a request for a private reporting channel in the initial message.
 3. Once a private channel is agreed, include the affected integration path, expected and observed behavior, and a minimal synthetic regression case. Never include real credentials, encryption keys, live account data or unredacted traces.
 
-The review evidence above describes this prerelease. It does not establish a support period for other versions or certify any host deployment.
+For deployment decisions, verify the exact package and host configuration in use.

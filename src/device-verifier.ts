@@ -54,9 +54,12 @@ export class DeviceProofVerifier {
     }
     if (response.response.pairedDeviceKeyVersion !== 1 || !storedKey || response.id !== response.rawId ||
         response.id !== credential.id || Object.hasOwn(response.response, 'userHandle')) throw new InvalidDeviceProof();
-    const result = await this.provider.verifyAuthenticationResponse({ ...options,
+    // SimpleWebAuthn's advanced rules replace the normal presence and verification checks.
+    const { advancedFIDOConfig: _advanced, ...pairedOptions } = options;
+    const result = await this.provider.verifyAuthenticationResponse({ ...pairedOptions,
       expectedOrigin: pairedOrigin, requireUserVerification: true,
       credential: { id: credential.id, publicKey: pairedCose(storedKey), counter: 0 } });
+    if (result.verified && result.authenticationInfo?.userVerified !== true) throw new InvalidDeviceProof();
     // A native assertion must not advance or reset the primary passkey's counter.
     return { ...result, authenticationInfo: { ...result.authenticationInfo, newCounter: credential.counter } };
   }
