@@ -1,6 +1,8 @@
 import { encodeGrant } from './grant.js';
 import { GrantHandoff, type GrantHost, type HandoffResult } from './handoff.js';
 
+const maxHandoffMs = 300_000;
+
 export type MetadataStep =
   | { ok: true; wrapper: string; migrationOffered: boolean; needsApproval: boolean }
   | { ok: false; reason: 'unexpected' | 'invalid-wrapper' | 'unsupported' };
@@ -61,11 +63,23 @@ export class ClientConsentAttempt {
   }
 }
 
-interface Binding {
+/** Account, credential ID and original metadata wrapper held in trusted flow state. */
+export interface ConsentBinding {
   account: string;
   credential: string | undefined;
   metadata: string | undefined;
 }
+
+/** The host checks eligibility and supplies this record before any wrapper migration. */
+export type AdmissionRecord = ConsentBinding & {
+  wrappedKey: string | undefined;
+};
+
+/** The final record after admission. Migration may have changed the metadata wrapper. */
+export type GrantRecord = Omit<AdmissionRecord, 'metadata'> & {
+  recoveryRemoved: boolean;
+  lifetimeMs: number;
+};
 
 export type GrantResult = { ok: true; frame: string } | { ok: false; reason: 'denied' | 'expired' };
 
@@ -73,23 +87,23 @@ export type GrantResult = { ok: true; frame: string } | { ok: false; reason: 'de
 export class ServerConsentAttempt {
   #phase: 'pending' | 'authorized' | 'closed' = 'pending';
   #wrappedKey: string | undefined;
-  readonly #binding: Binding;
+  readonly #binding: ConsentBinding;
 
-  private constructor(binding: Binding) { this.#binding = { ...binding }; }
+  private constructor(binding: ConsentBinding) { this.#binding = { ...binding }; }
 
-  static prepare(binding: Binding): 'defer' | 'denied' {
+  static prepare(binding: ConsentBinding): 'defer' | 'denied' {
     return binding.account && binding.credential && binding.metadata ? 'defer' : 'denied';
   }
 
   /** Consume the existing readiness flag even when a different flow finishes. */
-  static take(state: { terminalConsent?: true }, deviceLogin: boolean, binding: Binding) {
+  static take(state: { terminalConsent?: true }, deviceLogin: boolean, binding: ConsentBinding) {
     const pending = state.terminalConsent === true;
     delete state.terminalConsent;
     return deviceLogin && pending ? new ServerConsentAttempt(binding) : undefined;
   }
 
   /** Call only inside the host's admission checks, before any wrapper migration. */
-  authorize(current: Binding & { wrappedKey: string | undefined }): boolean {
+  authorize(current: AdmissionRecord): boolean {
     if (this.#phase !== 'pending') return false;
     this.#phase = 'closed';
     const expected = this.#binding;
@@ -102,9 +116,7 @@ export class ServerConsentAttempt {
   }
 
   /** The host supplies its final approved record after any migration. */
-  issue(current: Omit<Binding, 'metadata'> & {
-    wrappedKey: string | undefined; recoveryRemoved: boolean; lifetimeMs: number;
-  }): GrantResult {
+  issue(current: GrantRecord): GrantResult {
     const authorized = this.#phase === 'authorized';
     this.#phase = 'closed';
     const wrappedKey = this.#wrappedKey;
@@ -115,7 +127,7 @@ export class ServerConsentAttempt {
     }
     if (current.lifetimeMs <= 0) return { ok: false, reason: 'expired' };
     try {
-      return { ok: true, frame: encodeGrant({ wrappedKey, lifetimeMs: Math.min(300000, current.lifetimeMs),
+      return { ok: true, frame: encodeGrant({ wrappedKey, lifetimeMs: Math.min(maxHandoffMs, current.lifetimeMs),
         recoveryRemoved: current.recoveryRemoved }) };
     } catch { return { ok: false, reason: 'denied' }; }
   }

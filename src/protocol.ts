@@ -1,3 +1,5 @@
+import { decode, utf8 } from './encoding.js';
+
 // Internal application messages. The host provides a confidential authenticated channel.
 export interface PairedDeviceProof {
   readonly version: 1;
@@ -36,10 +38,18 @@ export type Reply =
   | { type: 'clicks'; clicks: readonly Click[] };
 
 const protocolVersion = 2;
-const limit = 256 * 1024;
+export const maxMessageBytes = 256 * 1024;
+
+// The client schedules a timer for the full lifetime.
+export function validateLifetimeMs(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > 2_147_483_647)
+    throw new Error('Invalid lifetime');
+  return value;
+}
+
 export function encode(step: string, message: Reply | Response): Uint8Array {
-  const bytes = new TextEncoder().encode(JSON.stringify({ v: protocolVersion, step, ...message }));
-  if (bytes.length > limit) throw new Error('Message too large');
+  const bytes = utf8.encode(JSON.stringify({ v: protocolVersion, step, ...message }));
+  if (bytes.length > maxMessageBytes) throw new Error('Message too large');
   return bytes;
 }
 
@@ -56,8 +66,8 @@ function flag(value: unknown): boolean {
   return value;
 }
 function parse(bytes: Uint8Array) {
-  if (!(bytes instanceof Uint8Array) || bytes.length > limit) throw new Error('Invalid message size');
-  const value = object(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
+  if (!(bytes instanceof Uint8Array) || bytes.length > maxMessageBytes) throw new Error('Invalid message size');
+  const value = object(JSON.parse(decode(bytes)));
   if (value.v !== protocolVersion) throw new Error('Unsupported message');
   return { step: field(value.step), value };
 }
@@ -140,9 +150,7 @@ export function readResponse(bytes: Uint8Array): { step: string; message: Respon
     case 'pin': return { step, message: { type, image: field(v.image) } };
     case 'granted': {
       if (step !== 'end') throw new Error('Nonterminal grant');
-      const ms = v.lifetimeMs;
-      if (typeof ms !== 'number' || !Number.isSafeInteger(ms) || ms < 1 || ms > 2147483647)
-        throw new Error('Invalid lifetime');
+      const ms = validateLifetimeMs(v.lifetimeMs);
       return { step, message: { type, wrappedKey: field(v.wrappedKey), lifetimeMs: ms, recoveryRemoved: flag(v.recoveryRemoved) } };
     }
     case 'denied': case 'expired': return { step, message: { type } };

@@ -66,17 +66,15 @@ Pass an attempt-specific `GrantHost`. Its `install` must reject on failed import
 Use `ServerConsentAttempt.prepare(expected)` after the host verifies key availability. On `'defer'` set `state.terminalConsent = true` in trusted flow state. Keep the original account, credential and metadata wrapper in that state. A client-supplied copy cannot establish the binding.
 
 ```ts
-import { ServerConsentAttempt } from '@techsologic/consent-key-management/callbacks';
-
-type Expected = Parameters<typeof ServerConsentAttempt.take>[2];
-type Current = Parameters<ServerConsentAttempt['authorize']>[0];
-type Final = Parameters<ServerConsentAttempt['issue']>[0];
+import {
+  ServerConsentAttempt, type ConsentBinding, type AdmissionRecord, type GrantRecord,
+} from '@techsologic/consent-key-management/callbacks';
 
 // Call inside the host's protected admission operation for registered-device login.
 export async function releaseForDevice(
-  state: { terminalConsent?: true }, expected: Expected,
-  loadEligibleRecord: () => Promise<Current | null>,
-  migrateAndCheckFinalAdmission: () => Promise<Final | null>,
+  state: { terminalConsent?: true }, expected: ConsentBinding,
+  loadEligibleRecord: () => Promise<AdmissionRecord | null>,
+  migrateAndCheckFinalAdmission: () => Promise<GrantRecord | null>,
 ): Promise<string | null> {
   const release = ServerConsentAttempt.take(state, true, expected);
   if (!release) return null;

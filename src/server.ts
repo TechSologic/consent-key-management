@@ -1,7 +1,7 @@
 import { WebAuthn, type CredentialRepository, type Enrollment } from './webauthn.js';
 export type { DeviceCredential, CredentialRepository, Enrollment } from './webauthn.js';
 import { randomBytes } from 'node:crypto';
-import { encode, field, readReply, type Click, type Response } from './protocol.js';
+import { encode, field, validateLifetimeMs, readReply, type Click, type Response } from './protocol.js';
 
 export interface ServerRequest {
   /** Derived from the authenticated channel, never a client-supplied body field. */
@@ -98,6 +98,8 @@ export interface ConsentServerOptions {
   readonly sessionMs?: number;
 }
 
+const defaultAttemptMs = 120_000;
+const defaultSessionMs = 300_000;
 const token = () => randomBytes(32).toString('base64url');
 function finish(message: Extract<Response, {type: 'granted' | 'denied' | 'expired'}>): ServerResponse {
   return { status: message.type === 'granted' ? 'authorized' : 'denied', bytes: encode('end', message) };
@@ -113,8 +115,7 @@ class Server implements ConsentServer {
     if (options.pairedDeviceRpId !== undefined) field(options.pairedDeviceRpId);
     if (!options.allowedOrigins.length) throw new Error('Origins required');
     for (const ms of [options.attemptMs, options.sessionMs]) {
-      if (ms !== undefined && (!Number.isSafeInteger(ms) || ms <= 0 || ms > 2147483647))
-        throw new Error('Invalid lifetime');
+      if (ms !== undefined) validateLifetimeMs(ms);
     }
     this.#options = { ...options, allowedOrigins: Object.freeze(options.allowedOrigins.map(field)) };
     this.#webauthn = new WebAuthn(this.#options);
@@ -127,7 +128,7 @@ class Server implements ConsentServer {
     const grant = await this.#options.policy.enrollment?.(field(channelId));
     if (!grant?.account || !grant.revision) return deny();
     const challenge = token();
-    return this.issue(channelId, Date.now() + (this.#options.attemptMs ?? 120000),
+    return this.issue(channelId, Date.now() + (this.#options.attemptMs ?? defaultAttemptMs),
       { next: 'attest', grant: { ...grant }, challenge },
       { type: 'enroll', account: grant.account, challenge, ...this.challengeOptions() });
   }
@@ -149,7 +150,7 @@ class Server implements ConsentServer {
   }
   async start(channelId: string): Promise<ServerResponse> {
     const challenge = token();
-    const expiresAt = Date.now() + (this.#options.attemptMs ?? 120000);
+    const expiresAt = Date.now() + (this.#options.attemptMs ?? defaultAttemptMs);
     return this.issue(field(channelId), expiresAt, { next: 'proof', challenge },
       { type: 'device', challenge, ...this.challengeOptions() });
   }
@@ -239,7 +240,7 @@ class Server implements ConsentServer {
     if (replacement === undefined ? outcome !== 'none'
       : outcome !== 'updated' && outcome !== 'recovery-removed' && outcome !== 'deferred') return deny();
     return finish({ type: 'granted', wrappedKey: release.wrappedKey,
-      recoveryRemoved: outcome === 'recovery-removed', lifetimeMs: this.#options.sessionMs ?? 300000 });
+      recoveryRemoved: outcome === 'recovery-removed', lifetimeMs: this.#options.sessionMs ?? defaultSessionMs });
   }
 }
 export function createConsentServer(options: ConsentServerOptions): ConsentServer {

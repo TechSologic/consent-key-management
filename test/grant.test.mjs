@@ -11,3 +11,23 @@ test('encrypted host callbacks carry the same terminal frame as standalone conse
     assert.throws(() => readGrant(JSON.stringify({ ...JSON.parse(encodeGrant(grant)), ...bad })));
   }
 });
+
+test('v2 grant bytes match the stored compatibility example', () => {
+  const frame = '{"v":2,"step":"end","type":"granted","wrappedKey":"synthetic","lifetimeMs":765,"recoveryRemoved":true}';
+  const grant = { wrappedKey: 'synthetic', lifetimeMs: 765, recoveryRemoved: true };
+  assert.equal(encodeGrant(grant), frame);
+  assert.deepEqual(readGrant(frame), { type: 'granted', ...grant });
+});
+
+test('grant size is measured in UTF-8 bytes at the protocol boundary', () => {
+  const grant = { wrappedKey: 'x', lifetimeMs: 1, recoveryRemoved: false };
+  const initial = encodeGrant(grant);
+  const remaining = 256 * 1024 - Buffer.byteLength(initial);
+  const exact = { ...grant, wrappedKey: 'x'.repeat(remaining + 1) };
+  const frame = encodeGrant(exact);
+  assert.equal(Buffer.byteLength(frame), 256 * 1024);
+  assert.equal(readGrant(frame).wrappedKey, exact.wrappedKey);
+  // Replacing a single ASCII character keeps the string length but adds one byte.
+  assert.throws(() => readGrant(frame.replace('x', 'é')), /Invalid message size/);
+  assert.throws(() => encodeGrant({ ...exact, wrappedKey: exact.wrappedKey.replace('x', 'é') }), /Message too large/);
+});
