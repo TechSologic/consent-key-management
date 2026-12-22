@@ -16,7 +16,7 @@ npm run check:docs
 | Command | What it covers | Requirements |
 | --- | --- | --- |
 | `npm run build` | Compiles the library and declarations into `dist/`. | Locked development dependencies |
-| `npm test` | Builds, checks TypeScript contracts including the service without DOM types, and runs the local test suites. | Chromium headless shell for virtual WebAuthn |
+| `npm test` | Builds, checks the public declarations in separate browser and Node.js environments, and runs the local test suites. | Chromium headless shell for virtual WebAuthn |
 | `npm run check:docs` | Checks the planned archive, local guide links, export inventory and TypeScript examples. | Node and npm, no browser |
 | `npm run demo` | Enrolls a virtual device, opens a session, encrypts and reopens a sample, and verifies closure. | Chromium headless shell |
 | `npm run test:hosts` | Exercises managed and federated native adapters with synthetic devices. | Optional sibling checkouts with dependencies installed |
@@ -37,7 +37,7 @@ node --test --test-name-pattern="final denial|live binding" test/consent.test.mj
 
 ## Change checklist
 
-- **Public interface.** Keep application code independent of native or database details. Review `package.json` exports, `test/examples.ts` and `test/boundaries.ts`. Keep browser and server imports separate.
+- **Public interface.** Keep application code independent of native or database details. Review `package.json` exports, `test/examples.ts` and `test/boundaries.ts`. Include new exports in the appropriate platform checks in `test/consumer-types.test.mjs`. Keep browser and server imports separate.
 - **Authorization.** Include a test for the intended success and the relevant refusal or cancellation. For any release change inspect the full synthetic transcript. A failed session alone cannot prove that the key was withheld.
 - **Asynchronous work.** Exercise replacement, expiry and late completion. Prove the previous login cannot clear or publish a newer login's resources.
 - **Stored formats.** Use synthetic fixtures. Check supported old readers, new writes, reopening and rollback. Update [compatibility](COMPATIBILITY.md) for any change to encodings or migration rules.

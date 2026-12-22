@@ -1,4 +1,4 @@
-import type { RawAesKeyringWebCrypto as Ring } from '@aws-crypto/client-browser';
+import type { RawAesKeyringWebCrypto as Ring } from '@aws-crypto/raw-aes-keyring-browser';
 import { base64, bytes, utf8 } from './encoding.js';
 import { accessLabel, codec, dataLabel, deriveMetadataKey, ring, unwrapMetadata, wrapMetadata } from './keyring-material.js';
 

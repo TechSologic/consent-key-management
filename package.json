@@ -71,6 +71,7 @@
   },
   "dependencies": {
     "@aws-crypto/client-browser": "4.2.4",
+    "@aws-crypto/raw-aes-keyring-browser": "4.2.4",
     "@simplewebauthn/server": "13.3.3"
   },
   "description": "Three-party consent and session-scoped key management"
