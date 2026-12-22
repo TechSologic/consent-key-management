@@ -1,6 +1,6 @@
 # Registered-device consent v2
 
-This is a standalone application protocol for a client and service that have already established a confidential, authenticated channel. Frames contain sensitive metadata. Never log them or send them over a bare socket. The demo passes bytes in process. The host owns service trust, channel setup, replay protection at the transport layer, rate limits, credential storage, application policy and session persistence. The package owns WebAuthn verification. Both deployments use the same messages.
+This is a standalone application protocol for a client and service that have already established a confidential, authenticated channel. Frames contain sensitive metadata. Never log them or send them over a bare socket. The demo passes bytes in process. The host owns service trust, channel setup, replay protection at the transport layer, rate limits, credential storage, application policy and session persistence. The package owns WebAuthn verification. Both endpoints of the standalone pair use these messages. Existing UnoLock hosts embed only the terminal grant in their [encrypted callback flow](HOST-INTEGRATION.md).
 
 ## Device enrollment and removal
 
@@ -73,4 +73,4 @@ Registration and authentication share a device adapter. The caller’s cancellat
 
 A denial or expiry can end any exchange. Cancel locally by aborting the opening operation. Plugins must honor the signal. A transport or storage failure must terminate the channel. Do not retry a pending write based on a missing acknowledgement. A migration can commit even if the grant is lost, expires in transit or local installation fails. Persist any required recovery notice with the change and reconcile with authoritative storage on reconnect. Local failure cannot undo a server commit or retract a delivered key.
 
-This protocol replaces the callback sequence for the standalone pair only. The managed and node wire codecs remain in their hosts. Stored data formats are versioned independently. See the README for supported readers. Agent authorization and a Python implementation are separate future work.
+This protocol replaces the callback sequence for the standalone pair only. The managed and node wire codecs remain in their hosts. Stored data formats are versioned independently. See [data compatibility](COMPATIBILITY.md) for supported readers. Agent authorization and a Python implementation are separate future work.

@@ -1,5 +1,7 @@
 # Architecture review of consent and device enrollment
 
+> Historical review. For current integration behavior see [host callbacks](HOST-INTEGRATION.md) and the [security guide](SECURITY.md).
+
 **Correction for 0.2.0-alpha.0** — The earlier review missed the difference between withholding a session and withholding the data key. The supplied audit identified early key delivery. The technical design puts authorization before CDMK delivery. [Protocol v2](PROTOCOL.md) now enforces that order in the standalone pair. Both hosts still need to demonstrate atomic authorization and key selection against their own storage before deployment.
 
 **Original decision for 0.1.0-alpha.4** — Keep one package for both deployments. Proceed with host adapter trials using synthetic accounts. Production replacement still requires native hardware and persistence testing.

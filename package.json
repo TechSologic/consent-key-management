@@ -44,6 +44,11 @@
   },
   "files": [
     "dist",
+    "DEVELOPER.md",
+    "SECURITY.md",
+    "COMPATIBILITY.md",
+    "STANDALONE.md",
+    "IMPLEMENTATION.md",
     "PROTOCOL.md",
     "HOST-INTEGRATION.md",
     "RECOVERY.md",

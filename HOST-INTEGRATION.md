@@ -1,10 +1,20 @@
-# Registered-device integration trial
+# Registered-device host integration
+
+Use this guide with the [developer examples](DEVELOPER.md) and [security review](SECURITY.md). The section versions identify when each component arrived. The components ship together.
+
+The following source locations were checked against managed client `0222edc7`, managed server `b09f995` and federated node `33ea811b`. These are checkout references for reviewers.
+
+| Responsibility | Managed | Federated node |
+| --- | --- | --- |
+| Select account and consume the terminal grant | `client/src/app/components/auth/authz.component.ts` | `client/src/app/components/auth/authz.component.ts` |
+| Scope the importer and worker to the current login | `client/src/app/components/auth/services/consent-grant-host.ts` | `client/src/app/components/auth/services/consent-grant-host.ts` |
+| Defer delivery for registered devices | `safe-server/lib/Flow/modules/clientDataKeyModule.ts` | `src/authz/clientDataKeyModule.ts` |
+| Authorize the record and issue the grant | `safe-server/lib/Flow/authzFlowHandler.ts` | `src/authz/authzFlowHandler.ts` |
 
 ## Registered-device callback sequence (0.2.0-alpha.7)
 
 The `/callbacks` entry point owns the shared transitions. The hosts map their
-existing encrypted callbacks to these methods. No wire field or database
-migration is required.
+existing encrypted callbacks to these methods. The alpha.7 transitions reuse the terminal grant introduced in alpha.2 and require no database migration. Clients that still expect an intermediate data key need a coordinated upgrade.
 
 | Event | Client | Server |
 | --- | --- | --- |
@@ -120,7 +130,9 @@ PIN prompts, recovery and sessions. Run the adapter suite with matching
 package versions in all four host projects. Existing published builds using
 alpha.2 have only the grant integration below.
 
-## Terminal grant (0.2.0-alpha.2)
+## Terminal grant
+
+Introduced in 0.2.0-alpha.2.
 
 Both hosts use `@techsologic/consent-key-management/grant` through their
 existing encrypted callback channel.

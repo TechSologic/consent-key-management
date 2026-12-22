@@ -1,5 +1,7 @@
 # Normal Safe access • implementation review
 
+> Historical review. For current integration behavior see [host callbacks](HOST-INTEGRATION.md) and the [security guide](SECURITY.md).
+
 **Decision:** keep the application API small and extract behind the existing
 hosts. The standalone implementation is ready for adapter prototyping. Switching production access
 requires the compatibility evidence below.
@@ -50,7 +52,7 @@ and server policy. It does not imply a fixed number of prompts or key shares.
 
 ## Changes to the proposed contracts
 
-The [client interface](src/client.ts) exposes four expected failure outcomes.
+The client interface (`/client`) exposes four expected failure outcomes.
 Cancellation is a user action, denial is a service decision, expiry requires
 fresh access, and unavailability covers a missing dependency or an unusable
 response. Platform UI retains actionable guidance, including the existing
@@ -58,13 +60,13 @@ legacy update and recovery removal notices. Preserve exact internal reasons
 for the existing host's decision logic. Do not return exceptions or callback
 payloads to application code.
 
-The [worker plugin](src/adapters.ts) is privileged. Only the trusted local
+The worker plugin (`/adapters`) is privileged. Only the trusted local
 bridge receives transient key material. Its existing byte and native key
 variants must stay separate. Never route this payload to the API transport.
 Ordinary app code receives no key export method.
 
 A generic record save cannot represent the existing metadata migration.
-The [server contract](src/server.ts) passes the original binding and optional
+The server contract (`/server`) passes the original binding and optional
 replacement to one host transaction. Check account and invitation state,
 revocation, deadline and the original revision and wrapper under the same
 transaction that resolves migration and reads the wrapped data key. Return
