@@ -35,3 +35,23 @@ test('prereleases go to next and stable versions go to latest', () => {
   assert.equal(check().dist_tag, 'latest');
   assert.equal(check({ version: '1.0.0-alpha.1' }).dist_tag, 'next');
 });
+
+test('one-time token bootstrap is confined to the first beta tag', () => {
+  const first = check({ version: '0.2.0-beta.1' }, { NPM_BOOTSTRAP_ENABLED: 'true' });
+  assert.equal(first.publish, true);
+  assert.equal(first.bootstrap, true);
+  assert.equal(first.dist_tag, 'next');
+  assert.equal(check({ version: '0.2.0-beta.1' }, {
+    NPM_BOOTSTRAP_ENABLED: 'true', GITHUB_EVENT_NAME: 'workflow_dispatch',
+  }).bootstrap, false);
+  assert.equal(check({ version: '0.2.0-beta.1' }, { NPM_BOOTSTRAP_ENABLED: 'false' }).bootstrap, false);
+  for (const version of ['0.2.0-beta.2', '1.0.0']) {
+    assert.throws(() => check({ version }, { NPM_BOOTSTRAP_ENABLED: 'true' }), /first beta/);
+  }
+  assert.throws(() => check({ version: '0.2.0-beta.1' }, {
+    NPM_BOOTSTRAP_ENABLED: 'yes',
+  }), /true or false/);
+  assert.throws(() => check({ version: '0.2.0-beta.1' }, {
+    NPM_BOOTSTRAP_ENABLED: 'true', GITHUB_REF_NAME: 'v0.2.0-beta.2',
+  }), /Release tag/);
+});

@@ -7,9 +7,13 @@ export interface ConsentClient {
   open(signal?: AbortSignal): Promise<ConsentResult>;
 }
 
+type ConsentFailure = { readonly ok: false; readonly reason: 'cancelled' | 'denied' | 'expired' | 'unavailable' };
+
 export type ConsentResult =
   | { readonly ok: true; readonly session: ConsentSession }
-  | { readonly ok: false; readonly reason: 'cancelled' | 'denied' | 'expired' | 'unavailable' };
+  | ConsentFailure
+  /** Reconcile a possibly committed operation with the service before retrying. */
+  | { readonly ok: false; readonly reason: 'outcome-unknown' };
 
 export type CloseResult = { readonly ok: true } | { readonly ok: false; readonly reason: 'unavailable' };
 
@@ -25,6 +29,6 @@ export interface ConsentSession {
 
 export type RegistrationResult = { readonly ok: true } | Extract<ConsentResult, { ok: false }>;
 export interface DeviceRegistrar {
-  /** Registration does not create a session. */
+  /** Registration does not create a session. Reconcile an uncertain post-attestation result before retrying. */
   register(signal?: AbortSignal): Promise<RegistrationResult>;
 }

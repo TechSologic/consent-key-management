@@ -68,7 +68,7 @@ See [format compatibility](COMPATIBILITY.md) for the exact reader families. The 
 
 The serialized grant carries a wrapped key, relative lifetime and recovery removal flag. It has no account ID, credential ID or independent signature. Its authenticity, freshness and association with the login depend on the enclosing protected exchange. `readGrant` validates structure. It cannot establish authorization.
 
-If the host commits a migration before its final admission check, a failed check must withhold the grant. Reconcile the stored recovery configuration on reconnect. A lost response or failed local install can also follow a committed change. The host owns recovery eligibility and notifications.
+If the host commits a migration before its final admission check, a failed check must withhold the grant. Even a received denial or expiry after replacement submission cannot establish that recovery state is unchanged. Reconcile the stored recovery configuration on reconnect. A lost response or failed local install can also follow a committed change. The host owns recovery eligibility and notifications.
 
 ### 3. Time and teardown
 

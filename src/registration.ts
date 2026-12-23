@@ -17,9 +17,10 @@ class Registrar implements DeviceRegistrar {
     const attempt = new Attempt(caller);
     const { signal } = attempt;
     let connection: RegistrationTransport | undefined;
+    let pendingRegistration = false;
     try {
       const channel = connection = await attempt.wait(this.#plugins.connect(signal), late => late.close());
-      attempt.watch(channel.revoked);
+      attempt.watch(channel.revoked, channel.closed);
       const check = () => attempt.check();
       check();
       field(channel.serviceId);
@@ -53,10 +54,18 @@ class Registrar implements DeviceRegistrar {
       const proof = attestationOf(result, result.response);
       if (proof.pairedDeviceKey && !pairing.pairedDevice) return { ok: false, reason: 'denied' };
       const bytes = encode(step, { type: 'attest', proof, credential: sealed.credential });
-      const answer = readResponse(await channel.exchange({ bytes } as ConsentRequest, signal)).message;
+      pendingRegistration = true;
+      const response = readResponse(await attempt.wait(channel.exchange({ bytes } as ConsentRequest, signal)));
+      const answer = response.message;
+      if (response.step !== 'end' ||
+        (answer.type !== 'registered' && answer.type !== 'expired' && answer.type !== 'denied')) {
+        throw new Error('Unexpected registration reply');
+      }
+      pendingRegistration = false;
       if (answer.type === 'registered') return { ok: true };
-      return { ok: false, reason: answer.type === 'expired' ? 'expired' : 'denied' };
+      return { ok: false, reason: answer.type };
     } catch {
+      if (pendingRegistration) return { ok: false, reason: 'outcome-unknown' };
       return { ok: false, reason: signal.reason instanceof Stop ? signal.reason.reason : 'unavailable' };
     } finally {
       attempt.dispose();

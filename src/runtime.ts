@@ -12,6 +12,20 @@ function expect<T extends Response['type']>(message: Response, type: T) {
   return message as Extract<Response, { type: T }>;
 }
 
+/** Keep a submitted write's late reply visible after caller cancellation, but
+ * retire it if the transport closes without settling the exchange. */
+function waitForCommittedExchange(exchange: Promise<Uint8Array>, closed?: AbortSignal): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    const onClose = () => reject(new Error('Transport closed during exchange'));
+    if (closed?.aborted) onClose();
+    else closed?.addEventListener('abort', onClose, { once: true });
+    exchange.then(
+      bytes => { closed?.removeEventListener('abort', onClose); resolve(bytes); },
+      error => { closed?.removeEventListener('abort', onClose); reject(error); },
+    );
+  });
+}
+
 class Client implements ConsentClient {
   #busy = false;
   #retryCleanup: (() => Promise<void>) | undefined;
@@ -32,6 +46,7 @@ class Client implements ConsentClient {
     let access: Uint8Array<ArrayBuffer> | undefined;
     let data: Uint8Array | undefined;
     let published = false;
+    let pendingMigration = false;
     const check = () => attempt.check();
     try {
       if (this.#retryCleanup) {
@@ -47,9 +62,23 @@ class Client implements ConsentClient {
       const reply = async (message: Reply, mayCommit = false) => {
         check();
         const request = { bytes: encode(frame.step, message) } as ConsentRequest;
+        if (mayCommit) pendingMigration = true;
         const exchange = channel.exchange(request, signal);
         // The final reply can report a committed recovery configuration change.
-        frame = readResponse(await (mayCommit ? exchange : attempt.wait(exchange)));
+        const received = readResponse(await (mayCommit
+          ? waitForCommittedExchange(exchange, channel.closed) : attempt.wait(exchange)));
+        if (mayCommit) {
+          const { type } = received.message;
+          const terminal = (type === 'granted' || type === 'denied' || type === 'expired')
+            && received.step === 'end';
+          const continuing = (type === 'pin' || type === 'captcha') && received.step !== 'end';
+          if (!terminal && !continuing) throw new Error('Unexpected migration reply');
+          // A prompt reply precedes the host commit. A terminal refusal can
+          // follow a committed replacement, so retain uncertainty until the
+          // local session is published.
+          if (continuing) pendingMigration = false;
+        }
+        frame = received;
         return frame.message;
       };
 
@@ -101,9 +130,11 @@ class Client implements ConsentClient {
       check();
       if (sessionBridge) await lifetime.startBridge(sessionBridge, data);
       const session = lifetime.publish();
+      pendingMigration = false;
       published = true;
       return { ok: true, session };
     } catch (error) {
+      if (pendingMigration || attempt.outcomeUnknown) return { ok: false, reason: 'outcome-unknown' };
       const stop = signal.aborted ? signal.reason : error;
       return { ok: false, reason: stop instanceof Stop ? stop.reason : 'unavailable' };
     } finally {

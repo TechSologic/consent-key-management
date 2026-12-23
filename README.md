@@ -4,9 +4,12 @@
 
 A document editor is a simple example. The user signs in with a registered device. The service evaluates account policy and any required prompts. Only then does it return the wrapped client data master key (CDMK). The editor can use a session to open a document locally. When the session closes, the retained key manager refuses further operations.
 
-[Run the demo](#run-locally) · [Architecture](ARCHITECTURE.md) · [Develop](DEVELOPER.md) · [Review security](SECURITY.md) · [Contribute](CONTRIBUTING.md) · [AGPL-3.0-only](LICENSE)
+[Run the demo](#run-locally) · [Architecture](ARCHITECTURE.md) · [Develop](DEVELOPER.md) · [Review security](SECURITY.md) · [Contribute](CONTRIBUTING.md) · [AGPL-3.0-only](LICENSE) · [Project names](TRADEMARKS.md)
 
-**Project status** — Prerelease. The package is marked private in npm. Work from a checkout or a locally built archive. The demo runs locally with synthetic accounts. You can try it without a cloud account or a running service.
+**Project status** — `0.2.0-beta.1` is a beta candidate under publication review. Work from a checkout or a locally built archive. The demo runs locally with synthetic accounts. You can try it without a cloud account or a running service.
+
+At publication, the exact source for this package will be available at the
+[v0.2.0-beta.1 source tag](https://github.com/TechSologic/consent-key-management/tree/v0.2.0-beta.1).
 
 ## Run locally
 

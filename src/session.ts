@@ -20,7 +20,7 @@ export class SessionLifetime {
 
   attach(channel: ConsentTransport) {
     this.#channel = channel;
-    this.attempt.watch(channel.revoked);
+    this.attempt.watch(channel.revoked, channel.closed);
     this.attempt.check();
   }
 

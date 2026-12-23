@@ -24,6 +24,10 @@ interface Channel {
 }
 
 export interface ConsentTransport extends Channel {
+  /** Required transport termination, separate from account revocation. Abort with
+   * 'outcome-unknown' before rejecting a possibly dispatched exchange. Use
+   * 'expired' for expiry and 'closed' for local close. */
+  readonly closed: AbortSignal;
   readonly channelKey?: CryptoKey;
   /** Start normal access on a fresh channel. */
   start(signal: AbortSignal): Promise<Uint8Array>;
@@ -117,6 +121,8 @@ export { createConsentClient } from './runtime.js';
 export { readLocalAssertion } from './device.js';
 
 export interface RegistrationTransport extends Channel {
+  /** Required lifecycle signal. Abort on transport shutdown. */
+  readonly closed: AbortSignal;
   startRegistration(signal: AbortSignal): Promise<Uint8Array>;
 }
 export interface RegistrationPlugins {

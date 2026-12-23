@@ -128,7 +128,7 @@ test('release rechecks the live binding after prompt approval', async () => {
       if (change === 'revocation') await f.server.revokeDevice('admin', request.credentialId);
       return transaction(request);
     };
-    assert.deepEqual(await f.client.open(), fail('denied'));
+    assert.deepEqual(await f.client.open(), fail('outcome-unknown'));
     assert.equal(f.responses.at(-1).type, 'denied');
     assert.equal(f.events.includes('commit'), false);
     assertWithheld(f);
@@ -195,15 +195,73 @@ test('only an authorized update writes M2 and the next open skips migration', as
   assert.equal(f.events.filter(e => e === 'commit').length, 1);
 });
 
-test('no replacement committed on conflict or denied authorization', async () => {
+test('conflict or denied authorization withholds the grant and requires reconciliation', async () => {
   for (const migrationOutcome of ['conflict', 'denied']) {
     const f = await fixture({ legacy: true, migrationOutcome });
     f.plugins.migration = migration;
     if (migrationOutcome === 'denied') f.policy.authorizeAndRelease = async () => ({ allowed: false });
-    assert.deepEqual(await f.client.open(), fail('denied'));
+    assert.deepEqual(await f.client.open(), fail('outcome-unknown'));
     assert.equal(f.record.wrapper, samples.oldMetadata);
     assertWithheld(f);
   }
+});
+
+test('post-commit expiry withholds the key and requires reconciliation', async () => {
+  const f = await fixture({ legacy: true });
+  f.plugins.migration = migration;
+  const realNow = Date.now;
+  const release = f.policy.authorizeAndRelease;
+  f.policy.authorizeAndRelease = async request => {
+    const result = await release(request);
+    assert.equal(f.events.includes('commit'), true);
+    // Cross the deadline only after the host's admission transaction commits.
+    Date.now = () => request.expiresAt;
+    return result;
+  };
+  const connect = f.plugins.connect;
+  f.plugins.connect = async signal => {
+    const channel = await connect(signal);
+    return { ...channel, async exchange(request, exchangeSignal) {
+      try { return await channel.exchange(request, exchangeSignal); }
+      finally { Date.now = realNow; }
+    } };
+  };
+  try {
+    assert.deepEqual(await f.client.open(), fail('outcome-unknown'));
+    assert.equal(f.responses.at(-1).type, 'expired');
+    assert.equal(f.responses.some(response => response.status === 'authorized' ||
+      'wrappedKey' in response), false);
+  } finally { Date.now = realNow; }
+});
+
+test('malformed successful release is uncertain after a committed migration', async () => {
+  for (const malformed of [{ wrappedKey: '' }, { migration: 'invalid' }]) {
+    const f = await fixture({ legacy: true });
+    f.plugins.migration = migration;
+    const release = f.policy.authorizeAndRelease;
+    f.policy.authorizeAndRelease = async request => ({ ...await release(request), ...malformed });
+    assert.deepEqual(await f.client.open(), fail('outcome-unknown'));
+    assert.equal(f.events.filter(event => event === 'commit').length, 1);
+    assert.equal(f.responses.at(-1).type, 'denied');
+    assert.equal(f.responses.some(response => response.status === 'authorized' ||
+      'wrappedKey' in response), false);
+  }
+});
+
+test('a terminal denial after a committed migration still requires reconciliation', async () => {
+  const f = await fixture({ legacy: true });
+  f.plugins.migration = migration;
+  const release = f.policy.authorizeAndRelease;
+  f.policy.authorizeAndRelease = async request => {
+    await release(request);
+    assert.equal(f.events.includes('commit'), true);
+    return { allowed: false };
+  };
+  assert.deepEqual(await f.client.open(), fail('outcome-unknown'));
+  assert.equal(f.responses.at(-1).type, 'denied');
+  assert.match(f.record.wrapper, /^M2:/);
+  assert.equal(f.responses.some(response => response.status === 'authorized' ||
+    'wrappedKey' in response), false);
 });
 
 test('committed recovery change reported even when worker handoff fails', async () => {
@@ -218,7 +276,7 @@ test('committed recovery change reported even when worker handoff fails', async 
     async ensureReady() { throw new Error(); },
     async closeSession() { f.events.push('teardown'); },
   };
-  assert.deepEqual(await f.client.open(), fail('unavailable'));
+  assert.deepEqual(await f.client.open(), fail('outcome-unknown'));
   assert.deepEqual(copy, new Uint8Array(32));
   assert.deepEqual(f.events, ['finalize', 'commit', 'release', 'notice', 'bridge', 'close', 'teardown']);
 });
@@ -228,7 +286,7 @@ test('a committed recovery removal is reported even when local unwrap fails', as
   f.plugins.migration = { ...migration, async recoveryRemoved() { f.events.push('notice'); } };
   const transaction = f.policy.authorizeAndRelease;
   f.policy.authorizeAndRelease = async request => ({ ...await transaction(request), wrappedKey: 'invalid' });
-  assert.deepEqual(await f.client.open(), fail('unavailable'));
+  assert.deepEqual(await f.client.open(), fail('outcome-unknown'));
   assert.deepEqual(f.events, ['finalize', 'commit', 'release', 'notice', 'close']);
 });
 
@@ -598,4 +656,208 @@ test('failed worker cleanup is observable and retried before connecting again', 
   assert.equal(shutdowns, 3);
   assert.ok(reopened.ok);
   await reopened.session.close();
+});
+
+test('transport closure, expiry and account revocation have distinct sign-in outcomes', async () => {
+  const f = await fixture();
+  const connect = f.plugins.connect;
+  for (const [cause, reason] of [['expired', 'expired'], ['closed', 'unavailable'],
+    ['outcome-unknown', 'outcome-unknown'], [new Error('internal'), 'unavailable']]) {
+    const closure = new AbortController();
+    f.plugins.connect = async signal => ({ ...await connect(signal), closed: closure.signal });
+    f.plugins.authenticator.authenticate = async () => {
+      closure.abort(cause);
+      return null;
+    };
+    assert.deepEqual(await f.client.open(), fail(reason));
+    assert.equal(f.pending.size, 0);
+  }
+  f.plugins.connect = connect;
+  f.revoked.abort();
+  assert.deepEqual(await f.client.open(), fail('denied'));
+  assert.equal(f.events.includes('release'), false);
+});
+
+test('transport shutdown immediately retires an established session', async () => {
+  const f = await fixture();
+  const connect = f.plugins.connect;
+  const closure = new AbortController();
+  f.plugins.connect = async signal => ({ ...await connect(signal), closed: closure.signal });
+  const opened = await f.client.open();
+  assert.ok(opened.ok);
+  const { session } = opened;
+  closure.abort('expired');
+  assert.equal(session.closed.aborted, true);
+  assert.deepEqual(await session.keys.encrypt('document', new Uint8Array()), fail('closed'));
+  assert.deepEqual(await session.close(), { ok: true });
+  assert.equal(f.events.filter(event => event === 'close').length, 1);
+});
+
+test('a lost migration reply reports an uncertain outcome without a closed signal', async () => {
+  const f = await fixture({ legacy: true });
+  f.plugins.migration = migration;
+  const connect = f.plugins.connect;
+  f.plugins.connect = async signal => {
+    const channel = await connect(signal);
+    const { closed: _closed, ...withoutClosed } = channel;
+    return { ...withoutClosed, async exchange(request, exchangeSignal) {
+      const reply = await channel.exchange(request, exchangeSignal);
+      if (f.events.includes('commit')) throw new Error('lost reply after migration commit');
+      return reply;
+    } };
+  };
+  assert.deepEqual(await f.client.open(), fail('outcome-unknown'));
+  assert.equal(f.events.filter(event => event === 'commit').length, 1);
+  assert.equal(f.record.wrapper.startsWith('M2:'), true);
+});
+
+test('transport closure retires a migration exchange that never settles', async () => {
+  const f = await fixture({ legacy: true });
+  f.plugins.migration = migration;
+  const closure = new AbortController();
+  const connect = f.plugins.connect;
+  let dispatched;
+  const entered = new Promise(resolve => { dispatched = resolve; });
+  f.plugins.connect = async signal => {
+    const channel = await connect(signal);
+    return { ...channel, closed: closure.signal, exchange(request, exchangeSignal) {
+      if (JSON.parse(new TextDecoder().decode(request.bytes)).type === 'identity') {
+        dispatched();
+        return new Promise(() => {});
+      }
+      return channel.exchange(request, exchangeSignal);
+    } };
+  };
+  const opening = f.client.open();
+  await entered;
+  closure.abort('closed');
+  assert.deepEqual(await Promise.race([opening, delay(100).then(() => fail('hung'))]),
+    fail('outcome-unknown'));
+});
+
+test('a late migration grant still reports recovery removal after caller cancellation', async () => {
+  const f = await fixture({ legacy: true, migrationOutcome: 'recovery-removed' });
+  f.plugins.migration = { ...migration, async recoveryRemoved() { f.events.push('notice'); } };
+  const caller = new AbortController();
+  const connect = f.plugins.connect;
+  let received;
+  const committedReply = new Promise(resolve => { received = resolve; });
+  let deliver;
+  const held = new Promise(resolve => { deliver = resolve; });
+  f.plugins.connect = async signal => {
+    const channel = await connect(signal);
+    return { ...channel, async exchange(request, exchangeSignal) {
+      const bytes = await channel.exchange(request, exchangeSignal);
+      if (f.events.includes('commit')) {
+        received();
+        await held;
+      }
+      return bytes;
+    } };
+  };
+  const opening = f.client.open(caller.signal);
+  await committedReply;
+  caller.abort();
+  deliver();
+  assert.deepEqual(await opening, fail('outcome-unknown'));
+  assert.equal(f.events.includes('notice'), true);
+});
+
+test('a lost registration reply reports uncertainty after credential insertion', async () => {
+  const f = await fixture({ enroll: false });
+  const connect = f.registration.connect;
+  f.registration.connect = async signal => {
+    const channel = await connect(signal);
+    const { closed: _closed, ...withoutClosed } = channel;
+    return { ...withoutClosed, async exchange(request, exchangeSignal) {
+      await channel.exchange(request, exchangeSignal);
+      assert.notEqual(f.record.credentialId, '');
+      throw new Error('lost reply after credential insertion');
+    } };
+  };
+  assert.deepEqual(await f.registrar.register(), fail('outcome-unknown'));
+  assert.notEqual(f.record.credentialId, '');
+});
+
+test('registration transport closure stops before creating a local credential', async () => {
+  const f = await fixture({ enroll: false });
+  const connect = f.registration.connect;
+  const register = f.registration.authenticator.register;
+  let created = false;
+  f.registration.authenticator = { ...f.registration.authenticator, async register(...args) {
+    created = true;
+    return register(...args);
+  } };
+  f.registration.connect = async signal => {
+    const channel = await connect(signal);
+    return { ...channel, async startRegistration(startSignal) {
+      const response = await channel.startRegistration(startSignal);
+      channel.close();
+      return response;
+    } };
+  };
+  assert.deepEqual(await f.registrar.register(), fail('unavailable'));
+  assert.equal(created, false);
+  assert.equal(f.record.credentialId, '');
+});
+
+test('registration transport closure retires an attestation exchange that never settles', async () => {
+  const f = await fixture({ enroll: false });
+  const closure = new AbortController();
+  const connect = f.registration.connect;
+  let dispatched;
+  const entered = new Promise(resolve => { dispatched = resolve; });
+  f.registration.connect = async signal => {
+    const channel = await connect(signal);
+    return { ...channel, closed: closure.signal, exchange() {
+      dispatched();
+      return new Promise(() => {});
+    } };
+  };
+  const registering = f.registrar.register();
+  await entered;
+  closure.abort('closed');
+  assert.deepEqual(await Promise.race([registering, delay(100).then(() => fail('hung'))]),
+    fail('outcome-unknown'));
+});
+
+test('cancellation after a migration grant preserves the committed outcome', async () => {
+  const f = await fixture({ legacy: true, migrationOutcome: 'recovery-removed' });
+  const caller = new AbortController();
+  f.plugins.migration = {
+    ...migration,
+    async recoveryRemoved() {
+      assert.equal(f.events.includes('commit'), true);
+      caller.abort();
+    },
+  };
+  assert.deepEqual(await f.client.open(caller.signal), fail('outcome-unknown'));
+  assert.equal(f.events.filter(event => event === 'commit').length, 1);
+  assert.match(f.record.wrapper, /^M2:/);
+});
+
+test('non-migration denial and expiry remain definite', async () => {
+  for (const type of ['denied', 'expired']) {
+    const access = await fixture();
+    const connect = access.plugins.connect;
+    access.plugins.connect = async signal => {
+      const channel = await connect(signal);
+      return { ...channel, exchange(request, exchangeSignal) {
+        return JSON.parse(new TextDecoder().decode(request.bytes)).type === 'identity'
+          ? Promise.resolve(encode({ v: 2, step: 'end', type }))
+          : channel.exchange(request, exchangeSignal);
+      } };
+    };
+    assert.deepEqual(await access.client.open(), fail(type));
+    assert.equal(access.events.includes('commit'), false);
+
+    const enrollment = await fixture({ enroll: false });
+    const register = enrollment.registration.connect;
+    enrollment.registration.connect = async signal => {
+      const channel = await register(signal);
+      return { ...channel, async exchange() { return encode({ v: 2, step: 'end', type }); } };
+    };
+    assert.deepEqual(await enrollment.registrar.register(), fail(type));
+    assert.equal(enrollment.record.credentialId, '');
+  }
 });

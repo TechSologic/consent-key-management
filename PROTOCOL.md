@@ -87,6 +87,21 @@ Registration and authentication share a device adapter. The caller’s cancellat
 
 ## Failure and compatibility
 
+Both consent and registration transports must expose a `closed` signal. A
+transport that loses a response after dispatch must abort it with
+`outcome-unknown` before rejecting
+the exchange promise. Once a legacy replacement has been sent, the standalone
+client reports `outcome-unknown` for a lost reply, a terminal denial or expiry,
+or failed local startup after a grant, even if a JavaScript adapter omits the
+signal. A received denial or expiry contains no CDMK, but does not prove the
+recovery configuration is unchanged. A lost reply cannot establish whether a
+grant was sent. Reconcile authoritative recovery state before retrying. A
+denial or expiry without a submitted replacement is
+definite. Registration reports `outcome-unknown` when an attestation exchange
+fails before a valid terminal reply. A received `registered`, `denied`, or
+`expired` registration reply is definite. The separate `revoked` signal
+continues to mean that authorization was withdrawn.
+
 A denial or expiry can end any exchange. Cancel locally by aborting the opening operation. Plugins must honor the signal. A transport or storage failure must terminate the channel. Do not retry a pending write based on a missing acknowledgement. A migration can commit even if the grant is lost, expires in transit or local installation fails. Persist any required recovery notice with the change and reconcile with authoritative storage on reconnect. Local failure cannot undo a server commit or retract a delivered key.
 
 Applications that use their own callback protocol define their own outer messages. Stored formats are versioned independently. See [data compatibility](COMPATIBILITY.md) for readers and migration rules.

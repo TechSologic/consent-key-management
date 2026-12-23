@@ -100,8 +100,10 @@ export async function fixture({ legacy = false, sessionMs = 60000, enroll = true
   const plugins = {
     async connect(_signal, channelId = String(++sequence)) {
       channels.add(channelId);
+      const closed = new AbortController();
       return {
         serviceId: origin, relyingPartyId: rp, pairedDeviceRpId, revoked: revoked.signal,
+        closed: closed.signal,
         async startRegistration() { return capture(await server.startRegistration(channelId)); },
         async start() { return capture(await server.start(channelId)); },
         async exchange({ bytes }) {
@@ -112,6 +114,7 @@ export async function fixture({ legacy = false, sessionMs = 60000, enroll = true
           channels.delete(channelId);
           events.push('close');
           for (const key of pending.keys()) if (key.startsWith(channelId + '/')) pending.delete(key);
+          closed.abort('closed');
         },
       };
     },

@@ -37,6 +37,20 @@ ends local authority. The closed signal also covers expiry and transport revocat
 
 The caller’s signal applies only while opening. After success, close the returned session explicitly. Expiry starts when the grant arrives and includes worker startup time. Pending prompts stop on cancellation or revocation. Late responses cannot publish a session. If registration or final authorization was already submitted, the host must reconcile the outcome before retrying.
 
+Use `ConsentTransport.revoked` for withdrawal of authorization and the required
+`ConsentTransport.closed` signal for transport shutdown. Both invalidate an
+active session immediately. During sign-in, an abort reason of `expired` on the
+transport's closed signal reports expiry. An `outcome-unknown` reason reports
+possible dispatch even if the caller cancelled while a migration was pending.
+`RegistrationTransport.closed` is also required; closure before attestation
+stops enrollment, and closure after dispatch reports `outcome-unknown`.
+A failed potentially committing migration exchange, a terminal denial or
+expiry after replacement submission, or local startup failure after a grant
+also reports `outcome-unknown` if a JavaScript adapter omits the closed signal.
+Before a potentially committing exchange, other transport closures report
+unavailability. Do not retry an uncertain write.
+Reconcile with the service and retrieve any committed recovery notice.
+
 Calling `session.close()` disables retained keys and aborts `session.closed` synchronously. Await the returned promise to observe cleanup. Repeated calls return the same promise, including after expiry or revocation. A failed cleanup returns `{ ok: false, reason: 'unavailable' }`. A failed worker shutdown is retried before the next connection. An open during ongoing cleanup returns unavailable.
 
 ## Registration and credential lifecycle
@@ -63,7 +77,21 @@ export function configure(
 }
 ```
 
-Call `registrar.register(signal)` only for an authorized enrollment. Check `result.ok`. Later, when the user requests access, call `client.open(signal)` separately.
+Call `registrar.register(signal)` only for an authorized enrollment. Check
+`result.ok`. If attestation was submitted but the reply was lost or invalid,
+the result is `outcome-unknown`; read the authoritative credential record before
+retrying enrollment. A received `registered`, `denied`, or `expired` reply gives
+a definite result. Later, when the user requests access, call
+`client.open(signal)` separately.
+
+If a legacy metadata migration may have been submitted, `client.open()` returns
+`outcome-unknown` for a lost reply, a terminal denial or expiry, or failed local
+startup after a grant, even if a JavaScript transport omits its `closed` signal.
+A received denial or expiry contains no wrapped key, but does not prove the
+recovery configuration is unchanged. A lost reply cannot establish whether a
+grant was sent. Reconcile the authoritative wrapper and recovery state before
+retrying. Denial and expiry without a submitted
+replacement remain definite.
 
 Use one `DeviceAuthenticator` for both operations. Its `register` method receives local creation options and returns the platform’s JSON registration response. Its `authenticate` method passes the JSON assertion through `readLocalAssertion(challenge, response)`. Each entry point requires only its own method. The two challenges have distinct types. Never send creation options or the local assertion object over the channel.
 

@@ -154,6 +154,7 @@ After admission and persistence succeed, send the frame in the encrypted complet
 | `cancelled` | Drop late work. Never dismiss a replacement login. |
 | `denied` | End the attempt. Give a generic refusal without exposing which account check failed. |
 | `expired` | Discard this attempt and start fresh if requested. Never extend the existing grant. |
+| `outcome-unknown` | Reconcile any potentially committed registration or migration with authoritative service state before retrying. |
 | `unavailable` | Stop, finish cleanup and reconcile any uncertain write before retrying. |
 
 These are opening and handoff results. Lower-level APIs differ. `DeviceCredential` can return null, `readGrant` and keyring operations can throw, and provider exceptions can propagate through `DeviceProofVerifier`. Translate errors at the adapter boundary. Avoid recording raw exception payloads.

@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 const repository = "TechSologic/consent-key-management";
 const packageName = "@techsologic/consent-key-management";
+const firstBeta = "0.2.0-beta.1";
 // Build metadata is deliberately excluded: every release has one unambiguous npm version.
 const versionPattern =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
@@ -30,6 +31,14 @@ export function releaseMetadata(manifest, lock, env = {}) {
   if (manifest.private !== undefined && typeof manifest.private !== "boolean") {
     throw new Error("The package private field must be boolean when present.");
   }
+  const bootstrapSetting = env.NPM_BOOTSTRAP_ENABLED;
+  if (bootstrapSetting && bootstrapSetting !== "true" && bootstrapSetting !== "false") {
+    throw new Error("NPM_BOOTSTRAP_ENABLED must be true or false.");
+  }
+  const bootstrapEnabled = bootstrapSetting === "true";
+  if (bootstrapEnabled && manifest.version !== firstBeta) {
+    throw new Error("Token bootstrap is limited to the first beta version.");
+  }
   const tagged = env.GITHUB_REF_TYPE === "tag";
   if (tagged && env.GITHUB_REF_NAME !== `v${manifest.version}`) {
     throw new Error("Release tag must exactly match v followed by the package version.");
@@ -48,6 +57,7 @@ export function releaseMetadata(manifest, lock, env = {}) {
     version: manifest.version,
     dist_tag: match[4] ? "next" : "latest",
     publish: requested,
+    bootstrap: requested && bootstrapEnabled,
   };
 }
 
