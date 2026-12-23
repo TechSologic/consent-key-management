@@ -3,7 +3,7 @@
 import { fixture } from '../demo/fixture.mjs';
 import { nativeDevice } from './fixtures/native-device.mjs';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { test, after } from 'node:test';
 import { copyFileSync, mkdtempDisposableSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -16,23 +16,26 @@ const adapterFile = join(scratch.path, 'consent.contract.ts');
 copyFileSync(new URL('../../client/design/security-packages/components/consent.contract.ts', import.meta.url), adapterFile);
 const { nativeDeviceAuthenticator } = await import(pathToFileURL(adapterFile).href);
 
-test('all four hosts pin the same archive and run the current library build', () => {
+test('all four hosts pin the public release and run the current library build', () => {
   const library = new URL('../', import.meta.url);
   const json = url => JSON.parse(readFileSync(url, 'utf8'));
   const { name, version } = json(new URL('package.json', library));
-  const archive = `vendor/techsologic-consent-key-management-${version}.tgz`;
+  const archive = `https://registry.npmjs.org/${name}/-/consent-key-management-${version}.tgz`;
+  const [release] = JSON.parse(execFileSync('npm', [
+    'pack', '--dry-run', '--ignore-scripts', '--prefer-offline', '--json', archive,
+  ], { encoding: 'utf8' }));
+  assert.equal(release.name, name);
+  assert.equal(release.version, version);
+  assert.match(release.integrity, /^sha512-/);
   const modules = readdirSync(new URL('src/', library)).filter(file => file.endsWith('.ts'));
-  let integrity;
   for (const host of ['client', 'server/safe-server', 'unolock-federated-node-public', 'unolock-federated-node-public/client']) {
     const root = new URL(`../${host}/`, library);
     const installed = new URL(`node_modules/${name}/`, root);
     const lock = json(new URL('package-lock.json', root)).packages[`node_modules/${name}`];
-    assert.equal(json(new URL('package.json', root)).dependencies[name], 'file:' + archive, host);
-    assert.equal(lock.resolved, 'file:' + archive, host);
-    const digest = createHash('sha512').update(readFileSync(new URL(archive, root))).digest('base64');
-    integrity ??= 'sha512-' + digest;
-    assert.equal('sha512-' + digest, integrity, host);
-    assert.equal(lock.integrity, integrity, host);
+    assert.equal(json(new URL('package.json', root)).dependencies[name], version, host);
+    assert.equal(lock.version, version, host);
+    assert.equal(lock.resolved, archive, host);
+    assert.equal(lock.integrity, release.integrity, host);
     assert.equal(json(new URL('package.json', installed)).version, version, host);
     for (const file of modules) {
       const path = 'dist/' + file.replace(/\.ts$/, '.js');

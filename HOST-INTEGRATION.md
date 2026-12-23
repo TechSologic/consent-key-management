@@ -149,10 +149,9 @@ state before retrying. Durable replay of a missing notice remains host work.
 
 The optional `npm run test:hosts` command compares the managed and federated adapters using synthetic devices. It requires sibling `client`, `server` and `unolock-federated-node-public` checkouts with their dependencies installed. Run it with the same package version in all four consumer projects.
 
-Run `npm test`, then `npm pack --pack-destination <directory>` once. Copy the same
-tarball into `vendor/` under each npm project (managed client, managed
-safe-server, node root and node client). Use `npm install ./vendor/<filename>`
-in each project and retain the lockfile integrity. Change the prerelease version
-when bytes change. Confirm that each clean build resolves the local file.
-The node Docker dependency layer must copy its vendor directory before npm ci.
-No npm registry publication is required.
+Pin the exact public npm version in both clients and both servers. Keep each
+manifest and lockfile together. Run `npm ci` at each host root and `npm test`
+in this checkout before running `npm run test:hosts`. The check uses the npm
+cache or downloads the public archive to verify each lockfile’s URL and
+integrity digest. It compares the installed JavaScript modules with a fresh
+build and exercises both host adapters. Use a checkout matching the release.
