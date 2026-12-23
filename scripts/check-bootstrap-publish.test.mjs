@@ -3,8 +3,11 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { requireBootstrapPublish } from './check-bootstrap-publish.mjs';
 
-const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
-const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
+const manifest = {
+  name: '@techsologic/consent-key-management', version: '0.2.0-beta.1',
+  repository: { url: 'git+https://github.com/TechSologic/consent-key-management.git' },
+};
+const lock = { name: manifest.name, version: manifest.version, packages: { '': manifest } };
 const release = {
   GITHUB_REPOSITORY: 'TechSologic/consent-key-management',
   GITHUB_EVENT_NAME: 'push', GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v0.2.0-beta.1',
