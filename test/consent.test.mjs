@@ -70,6 +70,28 @@ test('registered access, private fields stay local, encrypted data survives reop
   again.session.close();
 });
 
+test('the same session object opens across English, German and Hawaiian collation', async t => {
+  const { client } = await fixture();
+  const { session } = await client.open();
+  t.after(() => session.close());
+  const collators = ['en', 'de', 'haw'].map(locale => new Intl.Collator(locale));
+  let order = collators[0];
+  t.mock.method(String.prototype, 'localeCompare', function (other) {
+    return order.compare(String(this), other);
+  });
+  const data = encode('Grüße');
+  for (const writer of collators) {
+    order = writer;
+    const sealed = await session.keys.encrypt('document', data);
+    assert.ok(sealed.ok);
+    for (const reader of collators) {
+      order = reader;
+      assert.deepEqual(await session.keys.decrypt('document', sealed.data), { ok: true, data });
+      assert.deepEqual(await session.keys.decrypt('other', sealed.data), fail('invalid-data'));
+    }
+  }
+});
+
 test('wrong pad and changed record stop before release', async () => {
   for (const change of [false, true]) {
     const f = await fixture();

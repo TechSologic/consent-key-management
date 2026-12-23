@@ -29,6 +29,12 @@ These strings identify formats and key purposes. They are case sensitive. Changi
 
 The optional [paired device extension](PROTOCOL.md#paired-device-extension) defines the native origin and signed enrollment fields. Preserve signed bytes, text encoding, padding, field casing and distinctions between missing and null values.
 
+## Encryption context ordering
+
+Raw AES keyrings order context field names by UTF-8 bytes for both wrapping and unwrapping. The wrapped master key and standalone document use the fixed names above, including the SDK's public signing key field when present. For these names, English and German collation produce the same bytes as UTF-8 ordering. Existing matching messages need no rewrite. The language of the plaintext and the values of individual fields do not determine this ordering.
+
+Hosts that supply their own AWS keyring must set `utf8Sorting: true` at construction. For additional context schemas, compare archived messages in both directions before rollout. Mixed case or non-ASCII field names may have different historical ordering. Keep authentication and exact context checks on every read.
+
 ## Migration
 
 Reading a credential does not authorize a rewrite. Before opening a legacy metadata wrapper, require service support, user approval and a successful consistency check. Only the service can commit a replacement. A lost response can follow a committed change. Reconcile the authoritative state before retrying.

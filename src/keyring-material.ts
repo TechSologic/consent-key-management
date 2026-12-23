@@ -11,7 +11,8 @@ export async function ring(raw: Uint8Array, keyName: string) {
   const copy = Uint8Array.from(raw);
   try {
     const masterKey = await Ring.importCryptoKey(copy, wrappingSuite);
-    return new Ring({ keyName, keyNamespace: 'aes-namespace', wrappingSuite, masterKey });
+    // Field names are part of the authenticated bytes. Locale must never select their order.
+    return new Ring({ keyName, keyNamespace: 'aes-namespace', wrappingSuite, masterKey, utf8Sorting: true });
   } finally { copy.fill(0); }
 }
 
