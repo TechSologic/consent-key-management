@@ -2,7 +2,9 @@ import { deviceBytes, openPacket, sealPacket } from './device-packet.js';
 import type { RawAesKeyringWebCrypto as Ring } from '@aws-crypto/client-browser';
 import { field } from './protocol.js';
 import { base64, bytes, decode } from './encoding.js';
-import { accessLabel, codec, dataLabel, deriveMetadataKey, ring, unwrapMetadata, wrapMetadata } from './keyring-material.js';
+import {
+  accessLabel, codec, dataLabel, deriveMetadataKey, matchesDataKeyContext, ring, unwrapMetadata, wrapMetadata,
+} from './keyring-material.js';
 
 export { deviceBytes };
 
@@ -37,8 +39,7 @@ export async function openMetadata(access: Uint8Array<ArrayBuffer>, wrapper: str
 export async function openDataKey(access: Uint8Array, envelope: string) {
   const { plaintext, messageHeader } = await codec.decrypt(await ring(access, accessLabel), bytes(envelope));
   try {
-    const ctx = messageHeader.encryptionContext;
-    if (ctx.safeID !== 'UnoLock' || ctx.type !== 'clientDataKey' || plaintext.length !== 32)
+    if (!matchesDataKeyContext(messageHeader.encryptionContext) || plaintext.length !== 32)
       throw new Error('Unexpected data key');
     return Uint8Array.from(plaintext);
   } finally { plaintext.fill(0); }

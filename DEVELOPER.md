@@ -162,3 +162,9 @@ These are opening and handoff results. Lower-level APIs differ. `DeviceCredentia
 ## Validate a change
 
 Run the [local demo](README.md#run-locally) and `npm test`. Exercise sign-in, cancellation, expiry and logout with your adapters. Review [compatibility](COMPATIBILITY.md) before changing a serialized field. See [Contributing](CONTRIBUTING.md) for packaging and integration checks.
+
+## Access material and invitations
+
+The `/keyring` entry point exposes `ClientKeyring.generateMasterKey()`, `generateRecoverySecret()` and `hashAccessId(text)`. Generate fresh master key bytes separately for each access or data key. Clear the returned buffer after import or wrapping. The protected `installRecoveryKey(secret, binding)` installs access material derived from a generated high-entropy secret and the exact access binding. The host first authorizes recovery and clears the returned bytes after use. This derivation is unsuitable for human passwords. `workerKeyHandle(data)` imports borrowed bytes as a non-extractable AES-256-GCM handle.
+
+`invitationKeys(domain)` provides `proof(access, secret)`, `seal(access, credential, secret, bytes)` and `open(access, credential, secret, envelope)`. Use a stable domain and an independently generated secret per invitation. Send the enrollment proof to the service and keep the secret with the authorized parties. Verify the credential ID and pending invitation in trusted state before releasing an access key. The host owns expiry, recipient approval and single-use enforcement.

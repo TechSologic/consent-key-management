@@ -5,5 +5,12 @@
   "oldHandle": "Ky92NysvdjcrL3Y3Ky92NysvdjcrL3Y3Ky92NysvdjcrL3Y3Ky92Nysvcz0",
   "oldCredential": "ryiD9z77bQl/NsSwdy24ORBbT3FvkUbAAMYXTbTiaWClQ2hj1n4K4zeIwVSo5B4RcsXTEUiPcnjBaS9T7PBdZyoYLrgsqXYIMu05HR4jweqHIsIPgTOoqCtW6T4jTh9xsI4aQOSXih8=",
   "credential": "G2:ojEPEkMj5De84ha01NJWOmvFYMKa6wXUD8aqagysDaECxA9t+2VcoFQXoGq9buHZWqvMchrR4q0LfjXStLBtfBgUVQdUtn2p9xWDqTsF3zdwgj0DJLgfV9ZSlczTT4iTFCGY8A==",
-  "oldMetadata": "sB2gV46+g2aR442nUSJ9NpBpFY/PBmIx5+S3IJNq90nzdpzgZBUO8rc="
+  "oldMetadata": "sB2gV46+g2aR442nUSJ9NpBpFY/PBmIx5+S3IJNq90nzdpzgZBUO8rc=",
+  "invitation": {
+    "access": "access",
+    "credential": "credential",
+    "secret": "synthetic invitation secret",
+    "proof": "279e66f2178a909eea40d4f7f215448422c90aa0c2dbda276aa95285dc177df8",
+    "envelope": "I1:UEuNq7ACL49YgAH2A54aMG3vbcNLYH4duwnxTOBZ+NoFxbWv9PQVr95WIzVa43jW3KmVJ4sgUxThLQp0"
+  }
 }

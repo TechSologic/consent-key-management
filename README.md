@@ -6,10 +6,13 @@ A document editor is a simple example. The user signs in with a registered devic
 
 [Run the demo](#run-locally) · [Architecture](ARCHITECTURE.md) · [Develop](DEVELOPER.md) · [Review security](SECURITY.md) · [Contribute](CONTRIBUTING.md) · [AGPL-3.0-only](LICENSE) · [Project names](TRADEMARKS.md)
 
-**Project status** — `0.2.0-beta.1` is a beta candidate under publication review. Work from a checkout or a locally built archive. The demo runs locally with synthetic accounts. You can try it without a cloud account or a running service.
+The [npm package](https://www.npmjs.com/package/@techsologic/consent-key-management) publishes betas under `next`. Use an exact version in your application. Each release has a [source tag](https://github.com/TechSologic/consent-key-management/tags) named `v` followed by its package version.
 
-At publication, the exact source for this package will be available at the
-[v0.2.0-beta.1 source tag](https://github.com/TechSologic/consent-key-management/tree/v0.2.0-beta.1).
+```sh
+npm install --save-exact @techsologic/consent-key-management@next
+```
+
+The demo runs locally with synthetic accounts. It needs no cloud account or running service.
 
 ## Run locally
 

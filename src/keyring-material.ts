@@ -6,6 +6,11 @@ export const codec = buildClient(CommitmentPolicy.REQUIRE_ENCRYPT_REQUIRE_DECRYP
 const wrappingSuite = RawAesWrappingSuiteIdentifier.AES256_GCM_IV12_TAG16_NO_PADDING;
 export const accessLabel = 'passphrase';
 export const dataLabel = 'clientDataKey';
+export const dataKeyContext = Object.freeze({ safeID: 'UnoLock', type: dataLabel });
+
+export function matchesDataKeyContext(context: Readonly<Record<string, string>>) {
+  return context.safeID === dataKeyContext.safeID && context.type === dataKeyContext.type;
+}
 
 export async function ring(raw: Uint8Array, keyName: string) {
   const copy = Uint8Array.from(raw);

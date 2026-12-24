@@ -1,7 +1,7 @@
 import '../demo/browser.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ClientKeyring } from '@techsologic/consent-key-management/keyring';
+import { ClientKeyring, invitationKeys } from '@techsologic/consent-key-management/keyring';
 import samples from './fixtures/synthetic-formats.json' with { type: 'json' };
 
 const access = () => new Uint8Array(32).fill(7);
@@ -10,22 +10,26 @@ const metadata = 'synthetic server metadata';
 
 for (const hook of ['close', 'clearWorkerKey']) {
   test(`failed ${hook} during replacement revokes the old keyring`, async () => {
-    let failing = false, dependentCleared = false;
-    const check = name => { if (failing && hook === name) throw new Error('cleanup failed'); };
+    let failing = false;
+    const cleanup = [];
+    const check = name => {
+      if (!failing) return;
+      cleanup.push(name);
+      if (hook === name) throw new Error('cleanup failed');
+    };
     const keys = new ClientKeyring({
       async openCache() { return { close() { check('close'); } }; },
       clearWorkerKey() { check('clearWorkerKey'); },
-      clearDependentKeys() { dependentCleared = true; },
+      clearDependentKeys() { check('clearDependentKeys'); },
     });
     await keys.installAccessKey(access());
     await keys.unwrapAndSetClientDataMasterKey(samples.clientData);
     const wrapper = await keys.encryptServerMetadataKey(metadata);
     failing = true;
-    dependentCleared = false;
     const replacement = access();
     await assert.rejects(keys.installAccessKey(replacement), /cleanup failed/);
     assert.equal(keys.initialized, false);
-    assert.equal(dependentCleared, true);
+    assert.deepEqual(cleanup, ['close', 'clearWorkerKey', 'clearDependentKeys']);
     assert.ok(replacement.every(b => b === 0));
     await assert.rejects(keys.decryptServerMetadataKey(wrapper));
     await assert.rejects(keys.encryptClientDataMasterKey(data()));
@@ -152,4 +156,49 @@ test('unknown and noncanonical wrappers are rejected by the host compatibility r
     await assert.rejects(keys.decryptServerMetadataKey(value), /wrapper/);
   }
   keys.wipe();
+});
+
+test('generated recovery material installs the same access key and can be transferred by handle', async () => {
+  const binding = await ClientKeyring.hashAccessId('abc');
+  assert.equal(binding, 'ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=');
+  const client = new ClientKeyring();
+  const raw = await client.installRecoveryKey('synthetic secret', binding);
+  const reference = new ClientKeyring();
+  const expected = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('synthetic secret' + binding));
+  assert.deepEqual(raw, new Uint8Array(expected));
+  await reference.installAccessKey(new Uint8Array(expected));
+  const wrapped = await client.encryptClientDataMasterKey(data());
+  assert.deepEqual(await reference.decryptClientDataMasterKey(wrapped), data());
+  const handle = await client.workerKeyHandle(raw);
+  assert.equal(handle.extractable, false);
+  assert.deepEqual(handle.usages, ['encrypt', 'decrypt']);
+  await assert.rejects(client.workerKeyHandle(new Uint8Array(16)));
+  raw.fill(0);
+  client.wipe();
+  reference.wipe();
+});
+
+test('the fixed I1 invitation opens and reproduces the exact enrollment proof', async () => {
+  const invitations = invitationKeys('UnoLock');
+  const { access: id, credential, secret, proof, envelope } = samples.invitation;
+  assert.equal(await invitations.proof(id, secret), proof);
+  const opened = await invitations.open(id, credential, secret, envelope);
+  try { assert.deepEqual(opened, access()); } finally { opened.fill(0); }
+});
+
+test('recipient envelopes bind a generated access key to the agreed invitation fields', async () => {
+  const invitations = invitationKeys('Example');
+  const secret = ClientKeyring.generateRecoverySecret();
+  assert.equal(Buffer.from(secret, 'base64').length, 32);
+  const key = ClientKeyring.generateMasterKey();
+  const original = key.slice();
+  try {
+    const packet = await invitations.seal('a', 'b', secret, key);
+    assert.deepEqual(key, original);
+    const opened = await invitations.open('a', 'b', secret, packet);
+    try { assert.deepEqual(opened, original); } finally { opened.fill(0); }
+    await assert.rejects(invitations.open('a', 'c', secret, packet));
+    await assert.rejects(invitationKeys('Other').open('a', 'b', secret, packet));
+    assert.notEqual(await invitations.proof('a', secret), await invitations.proof('c', secret));
+  } finally { key.fill(0); original.fill(0); }
 });

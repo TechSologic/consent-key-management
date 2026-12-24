@@ -1,6 +1,10 @@
 import type { RawAesKeyringWebCrypto as Ring } from '@aws-crypto/raw-aes-keyring-browser';
 import { base64, bytes, utf8 } from './encoding.js';
-import { accessLabel, codec, dataLabel, deriveMetadataKey, ring, unwrapMetadata, wrapMetadata } from './keyring-material.js';
+import {
+  accessLabel, codec, dataKeyContext, dataLabel, deriveMetadataKey, matchesDataKeyContext, ring, unwrapMetadata, wrapMetadata,
+} from './keyring-material.js';
+
+export { invitationKeys } from './invitations.js';
 
 export interface KeyringAttachment { close(): void }
 
@@ -36,12 +40,16 @@ export class ClientKeyring<T extends KeyringAttachment = KeyringAttachment> {
     return this.keyringOperation;
   }
 
-  protected beginKeyringOperation(): symbol {
-    const operation = this.invalidateOperation();
+  #closeAttachmentAndWorker(): void {
     const previous = this.attachment;
     this.attachment = undefined;
+    try { previous?.close(); } finally { this.plugins.clearWorkerKey?.(); }
+  }
+
+  protected beginKeyringOperation(): symbol {
+    const operation = this.invalidateOperation();
     try {
-      try { previous?.close(); } finally { this.plugins.clearWorkerKey?.(); }
+      this.#closeAttachmentAndWorker();
     } catch (error) {
       if (operation === this.keyringOperation) {
         this.forgetKeys();
@@ -70,11 +78,7 @@ export class ClientKeyring<T extends KeyringAttachment = KeyringAttachment> {
 
   private clearDefault(): void {
     this.forgetKeys();
-    const previous = this.attachment;
-    this.attachment = undefined;
-    try { previous?.close(); } finally {
-      try { this.plugins.clearWorkerKey?.(); } finally { this.plugins.clearDependentKeys?.(); }
-    }
+    try { this.#closeAttachmentAndWorker(); } finally { this.plugins.clearDependentKeys?.(); }
   }
 
   protected buildKeyring(raw: Uint8Array, name: string) { return ring(raw, name); }
@@ -82,6 +86,43 @@ export class ClientKeyring<T extends KeyringAttachment = KeyringAttachment> {
   protected getDefaultKeyring(): Ring {
     if (!this.keyring) throw new Error('keyring must be initialized first');
     return this.keyring;
+  }
+
+  /** Generate independent 256-bit key material. The caller owns and clears the returned bytes. */
+  static generateMasterKey() { return crypto.getRandomValues(new Uint8Array(32)); }
+
+  static generateRecoverySecret() {
+    const secret = crypto.getRandomValues(new Uint8Array(32));
+    try { return base64(secret); } finally { secret.fill(0); }
+  }
+
+  static async hashAccessId(text: string): Promise<string> {
+    const input = utf8.encode(text);
+    try { return base64(new Uint8Array(await crypto.subtle.digest('SHA-256', input))); }
+    finally { input.fill(0); }
+  }
+
+  /** A generated high-entropy recovery secret and its access binding. Never use a password here. */
+  protected async installRecoveryKey(secret: string, binding: string): Promise<Uint8Array> {
+    const operation = this.beginKeyringOperation();
+    const input = utf8.encode(secret + binding);
+    let raw: Uint8Array | undefined;
+    try {
+      raw = new Uint8Array(await crypto.subtle.digest('SHA-256', input));
+      this.assertKeyringOperation(operation);
+      await this.importAccessKey(raw.slice(), operation);
+      this.assertKeyringOperation(operation);
+      return raw.slice();
+    } finally { input.fill(0); raw?.fill(0); }
+  }
+
+  /** Import a borrowed key for structured cloning to an authorized worker. */
+  protected async workerKeyHandle(data: Uint8Array): Promise<CryptoKey> {
+    const copy = Uint8Array.from(data);
+    try {
+      if (copy.length !== 32) throw new Error('Invalid data key');
+      return await crypto.subtle.importKey('raw', copy, 'AES-GCM', false, ['encrypt', 'decrypt']);
+    } finally { copy.fill(0); }
   }
 
   /** Consumes the supplied bytes, including on cancellation. */
@@ -167,7 +208,7 @@ export class ClientKeyring<T extends KeyringAttachment = KeyringAttachment> {
   async generateNewClientDataKey(): Promise<string> {
     this.getDefaultKeyring();
     const operation = this.beginKeyringOperation();
-    const newRandomClientDataKey = crypto.getRandomValues(new Uint8Array(32));
+    const newRandomClientDataKey = ClientKeyring.generateMasterKey();
     try {
       const resultBase64 = await this.encryptClientDataMasterKey(newRandomClientDataKey);
       this.assertKeyringOperation(operation);
@@ -183,7 +224,7 @@ export class ClientKeyring<T extends KeyringAttachment = KeyringAttachment> {
     const operation = this.keyringOperation;
     const current = this.getDefaultKeyring();
     const { result } = await codec.encrypt(current, data, {
-      encryptionContext: { safeID: 'UnoLock', type: dataLabel },
+      encryptionContext: { ...dataKeyContext },
     });
     this.assertKeyringOperation(operation);
     if (current !== this.keyring) throw new Error('Crypto bootstrap was cancelled');
@@ -197,8 +238,7 @@ export class ClientKeyring<T extends KeyringAttachment = KeyringAttachment> {
     try {
       this.assertKeyringOperation(operation);
       if (current !== this.keyring) throw new Error('Crypto bootstrap was cancelled');
-      const ctx = messageHeader.encryptionContext;
-      if (ctx.safeID !== 'UnoLock' || ctx.type !== dataLabel) {
+      if (!matchesDataKeyContext(messageHeader.encryptionContext)) {
         throw new Error('Encryption Context does not match expected values');
       }
       return plaintext;
